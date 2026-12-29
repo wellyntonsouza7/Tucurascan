@@ -8,12 +8,33 @@
   const KEYS = Object.keys(LEVELS).map(Number).sort((a, b) => a - b), MAX_LOTS = 12, MAX_SAMPLES = 400;
   const area = b => b.w * b.h, inter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
+  const iou = (a, b) => { const i = inter(a, b); return i / (area(a) + area(b) - i + 1e-9); };
+  /** Onde cada animal contado estava em qualquer instante, mesmo nos quadros em que a IA o perdeu
+      (entre duas aparições próximas), já na posição da tela daquele quadro. */
+  function whereabouts(tracks, log) {
+    const at = new Map(), cam = new Map(); let cx = 0, cy = 0;
+    for (const f of log) { cx -= f.shift.dx; cy -= f.shift.dy / f.aspect; cam.set(f, [cx, cy]); for (const d of f.dets) at.set(d, f); }
+    const path = new Map(tracks.map(t => [t, (t.dets || []).filter(d => at.has(d)).map(d => { const f = at.get(d), c = cam.get(f); return { t: f.t, x: d.x + c[0], y: d.y + c[1], w: d.w, h: d.h }; })]));
+    const pos = (t, f) => {
+      const P = path.get(t), c = cam.get(f); let a = null, b = null; for (const p of P) { if (p.t <= f.t) a = p; else { b = p; break; } }
+      const put = p => ({ x: p.x - c[0], y: p.y - c[1], w: p.w, h: p.h });
+      if (a && f.t - a.t < 1) return put(a);
+      if (a && b && b.t - a.t <= 2500) { const k = (f.t - a.t) / (b.t - a.t), m = v => a[v] + (b[v] - a[v]) * k; return put({ x: m('x'), y: m('y'), w: m('w'), h: m('h') }); }
+      return a && f.t - a.t <= 400 ? put(a) : b && b.t - f.t <= 400 ? put(b) : null;
+    };
+    return { at, pos };
+  }
+  /** Quem mais aparece na foto de um animal: [número, x, y, largura, altura] em fração da foto. */
+  function marks(t, d, crop, tracks, W) {
+    const f = W.at.get(d); if (!f) return []; const out = [], add = (u, b) => { const m = { x: (b.x - crop.x) / crop.w, y: (b.y - crop.y) / crop.h, w: b.w / crop.w, h: b.h / crop.h }, vis = inter(m, { x: 0, y: 0, w: 1, h: 1 }) / area(m); if (u === t || vis > .55) out.push([u.id, m.x, m.y, m.w, m.h].map(v => Math.round(v * 1000) / 1000)); };
+    add(t, d); for (const u of tracks) if (u !== t) { const b = W.pos(u, f); if (b && inter(b, d) / area(b) > .35) add(u, b); } return out;
+  }
   /** Sinais de cada animal contado: [caixa sem dono dentro dele, largura/altura, nota, porte]. */
-  function features(tracks, log, kinds) {
-    const at = new Map(), own = new Map(); for (const f of log) for (const d of f.dets) at.set(d, f); for (const t of tracks) for (const d of t.dets || []) own.set(d, t);
+  function features(tracks, log, kinds, W = whereabouts(tracks, log)) {
+    const at = W.at, own = new Map(); for (const t of tracks) for (const d of t.dets || []) own.set(d, t);
     return tracks.map((t, i) => {
-      const D = (t.dets || []).filter(d => at.has(d) && at.get(d).t <= t.countedAt + 1500); if (!D.length) return null; let free = 0, wide = 0;
-      for (const d of D) { const f = at.get(d); wide += d.w / (d.h * f.aspect); if (f.dets.some(e => e !== d && e.score > .12 && area(e) < area(d) * .85 && area(e) > area(d) * .15 && inter(e, d) / area(e) > .75 && (!own.has(e) || own.get(e) === t))) free++; }
+      const D = (t.dets || []).filter(d => at.has(d) && at.get(d).t <= t.countedAt + 1500); if (!D.length) return null; let free = 0, wide = 0; t.pairs = [];
+      for (const d of D) { const f = at.get(d); wide += d.w / (d.h * f.aspect); if (f.dets.some(e => e !== d && e.score > .12 && area(e) < area(d) * .85 && area(e) > area(d) * .15 && inter(e, d) / area(e) > .75 && (!own.has(e) || own.get(e) === t) && !tracks.some(u => { const b = u !== t && W.pos(u, f); return b && iou(b, e) > .4; }))) { free++; t.pairs.push(d); } }
       return [free / D.length, wide / D.length, t.score, kinds[i]?.ratio ?? 1].map(v => Math.round(v * 100) / 100);
     });
   }
@@ -42,6 +63,6 @@
     return { lots: [...mem.lots.filter(l => l.id !== id), ...(counts ? [{ id, mode, want, counts }] : [])].slice(-MAX_LOTS), samples: [...mem.samples.filter(s => s.id !== id), ...samples.map(s => ({ id, f: s.f, a: s.a }))].slice(-MAX_SAMPLES) };
   }
   const unpack = frames => frames.map(f => ({ t: f.t, shift: { dx: f.s[0], dy: f.s[1] }, aspect: f.a, people: f.p.map(([x, y, w, h, score]) => ({ x, y, w, h, score })), dets: f.d.map(([x, y, w, h, score, rgb, cls]) => ({ x, y, w, h, score, rgb: rgb.length ? rgb : null, cls })) }));
-  const api = { LEVELS, KEYS, features, fit, model, suspect, level, teach, empty, unpack };
+  const api = { LEVELS, KEYS, features, fit, model, suspect, level, teach, whereabouts, marks, empty, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Learn = api;
 })(typeof self !== 'undefined' ? self : globalThis);

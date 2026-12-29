@@ -204,3 +204,14 @@ test('conferir fotos: vaca com bezerro vira 2, repetido sai, e a IA aprende', as
   await page.click('#btn-report-back'); await page.click('#btn-settings'); await expect(page.locator('#sheet')).toContainText('A IA aprendeu com 1 contagem e 2 fotos');
   await page.click('#ai-forget'); await page.click('#ai-forget'); expect(await page.evaluate(() => Store.memory().lots.length)).toBe(0);
 });
+
+test('foto mostra o número de cada animal e esconde o de quem saiu da conta', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const c = new OffscreenCanvas(320, 320); c.getContext('2d').fillRect(0, 0, 320, 320); const blob = await c.convertToBlob({ type: 'image/jpeg' });
+    await Store.save({ id: 'm1', date: Date.now(), mode: 'file', durMs: 9000, lot: 'M', note: '', expected: null, extra: 0, events: [], animals: [1, 2].map(n => ({ n, at: n, blob, species: 'bovino', size: 'adulto', coat: 'clara', f: [0, 1, .9, 1], marks: n === 1 ? [[1, .05, .05, .9, .9], [2, .5, .5, .4, .4]] : [[2, .1, .1, .8, .8]] })) });
+  });
+  await page.reload(); await page.locator('#recent button').first().click(); const open = n => page.getByRole('button', { name: 'Animal ' + n, exact: true }).click();
+  await open(1); await expect(page.locator('.big-ph b')).toHaveText(['1', '2']); await page.click('#sheet-x');
+  await open(2); await page.click('#a-toggle'); await open(1); await expect(page.locator('.big-ph b')).toHaveCount(0);
+});

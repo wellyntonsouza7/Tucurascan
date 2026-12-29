@@ -89,3 +89,12 @@ test('etiqueta: quem some e reaparece não soma nem mostra o número de novo', (
   for (let f = 0; f < 5; f++, now += 200) hc.update([{ ...b, x: .45 }], now);
   assert.strictEqual(hc.count, 1); assert.strictEqual(hc.visible[0].back, true);
 });
+test('foto: bezerro que a IA perdeu naquele instante, mas já contado, aparece com o número dele', () => {
+  const vaca = { x: .3, y: .3, w: .3, h: .3, score: .9 }, bez = x => ({ x, y: .42, w: .12, h: .17, score: .8 }), solto = { x: .42, y: .42, w: .12, h: .17, score: .2 };
+  const f = (t, dets) => ({ t, shift: { dx: 0, dy: 0 }, aspect: 1, dets }), log = [f(0, [{ ...vaca }, bez(.32)]), f(200, [{ ...vaca }, solto]), f(400, [{ ...vaca }, bez(.52)])];
+  const A = { id: 1, dets: log.map(l => l.dets[0]), countedAt: 0, score: .9 }, B = { id: 2, dets: [log[0].dets[1], log[2].dets[1]], countedAt: 0, score: .8 }, W = Learn.whereabouts([A, B], log);
+  const m = Learn.marks(A, log[1].dets[0], { x: .25, y: .25, w: .4, h: .4 }, [A, B], W);
+  assert.deepStrictEqual(m.map(x => x[0]), [1, 2]); assert.ok(Math.abs(m[1][1] - .425) < .01);
+  assert.strictEqual(Learn.features([A, B], log, [], W)[0][0], 0);      // a caixa solta é o bezerro 2: não há dúvida
+  assert.ok(Learn.features([A], log, [])[0][0] > 0);                    // sem o 2 contado, há
+});

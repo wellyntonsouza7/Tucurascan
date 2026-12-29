@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '16';
+  const VERSION = '17';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -187,6 +187,12 @@
 
   /* ---------- relatório ---------- */
   let urls = []; const url = b => { const u = URL.createObjectURL(b); urls.push(u); return u; };
+  /** Foto grande com o número de cada animal que aparece nela. */
+  function photo(a, always) {
+    const f = el('div', 'big-ph'), i = el('img'); i.src = url(a.blob); i.alt = 'Foto do animal ' + a.n; f.append(i); const off = new Set(lot.animals.filter(x => x.off).map(x => x.n)), M = (a.marks || []).filter(m => !off.has(m[0]) || m[0] === a.n);
+    if (M.length > 1 || always) for (const [n, x, y, w, h] of M) { const x0 = Math.max(0, x), y0 = Math.max(0, y), m = el('i', n === a.n ? 'me' : ''); m.style.cssText = `left:${x0 * 100}%;top:${y0 * 100}%;width:${(Math.min(1, x + w) - x0) * 100}%;height:${(Math.min(1, y + h) - y0) * 100}%`; m.append(el('b', '', n)); f.append(m); }
+    return f;
+  }
   let brush = null;
   function paintBrush() { const s = seg([[null, 'Ver foto'], ...Report.CATS[Report.main(lot)]], brush, v => { brush = v; }); s.id = 'r-seg'; $('r-seg').replaceWith(s); }
   $('r-rest').onclick = () => { for (const a of lot.animals) if (unmarked(a)) a.cat = restCat()[0]; paintReport(); save(); };
@@ -194,13 +200,13 @@
   $('r-sort').onclick = () => {
     const Q = lot.animals.filter(a => !a.off && a.species === 'bovino' && !a.cat); let i = 0;
     const next = () => { const a = Q[i]; if (!a) { closeSheet(); toast('Todos separados'); return; }
-      sheet('Tem úbere?', b => { b.append(el('p', 'muted', `Animal ${a.n}, falta${Q.length - i > 1 ? 'm' : ''} ${Q.length - i}`)); if (a.blob) { const m = el('img', 'big-ph'); m.src = url(a.blob); m.alt = 'Foto do animal ' + a.n; b.append(m); } else b.append(el('p', 'muted', 'Sem foto deste animal.'));
+      sheet('Tem úbere?', b => { b.append(el('p', 'muted', `Animal ${a.n}, falta${Q.length - i > 1 ? 'm' : ''} ${Q.length - i}`)); if (a.blob) b.append(photo(a)); else b.append(el('p', 'muted', 'Sem foto deste animal.'));
         const g = el('div', 'pair'), bt = (t, c, main) => { const x = el('button', 'btn' + (main ? ' primary' : ''), t); x.onclick = () => { if (c) { a.cat = c; paintReport(); save(); } i++; next(); }; g.append(x); };
         bt('Tem: vaca', 'vaca', 1); bt('Não tem: boi', 'boi', 1); bt('É bezerro' + (a.size === 'bezerro' ? ' (IA acha)' : ''), 'bezerro'); bt('Não dá para ver', null); b.append(g); }); }; next(); };
   const restCat = () => Report.CATS[Report.main(lot)][0], unmarked = a => !a.off && a.species === Report.main(lot) && !a.cat && !(a.species === 'bovino' && a.size === 'bezerro');
   /* conferir fotos em dúvida e ensinar a IA */
   const YOUNG = { bovino: 'bezerro', equino: 'potro', ovino: 'cordeiro', ave: 'pinto' }, twinOf = a => lot.animals.find(x => x.twin === a.n);
-  const doubts = () => { const m = Learn.model(Store.memory()); return lot.animals.filter(a => a.f && !a.twin && !a.ans && !a.off).map(a => { const p = Learn.suspect(a.f, m); return [a, Math.max(p.dois, p.rep * 1.15)]; }).filter(x => x[1] >= .3).sort((a, b) => b[1] - a[1]).map(x => x[0]); };
+  const doubts = () => { const m = Learn.model(Store.memory()); return lot.animals.filter(a => a.f && !a.twin && !a.ans && !a.off).map(a => { const p = Learn.suspect(a.f, m); return [a, Math.max(p.dois, p.rep * 1.15)]; }).filter(x => x[1] >= .4).sort((a, b) => b[1] - a[1]).map(x => x[0]); };
   const dropTwin = a => { const t = twinOf(a); if (t) lot.animals.splice(lot.animals.indexOf(t), 1); };
   /** Resposta sobre uma foto: 'um', 'dois' (young = o segundo é filhote) ou 'rep' (repetido, sai da conta). */
   function answer(a, ans, young) {
@@ -215,7 +221,7 @@
   }
   $('r-review').onclick = () => { const Q = doubts(); let i = 0;
     const next = () => { const a = Q[i]; if (!a) return sheet('Conferido', b => { b.append(el('p', 'muted', `O total ficou em ${Store.total(lot)}. Se esse é o número certo do lote, confirme para a IA aprender. Se ainda não é, corrija nas fotos ou no + e −.`)); const g = el('div', 'pair'), y = el('button', 'btn primary', 'Está certo'), n = el('button', 'btn', 'Ainda não'); y.onclick = () => { closeSheet(); teach(); }; n.onclick = closeSheet; g.append(y, n); b.append(g); });
-      sheet('Quantos animais aqui?', b => { b.append(el('p', 'muted', `Foto ${i + 1} de ${Q.length}. Se o outro animal já tem foto própria, responda 1.`)); if (a.blob) { const m = el('img', 'big-ph'); m.src = url(a.blob); m.alt = 'Foto do animal ' + a.n; b.append(m); } else b.append(el('p', 'muted', 'Sem foto deste animal.'));
+      sheet('Quantos animais aqui?', b => { b.append(el('p', 'muted', `Foto ${i + 1} de ${Q.length}. Olhe só dentro do quadro amarelo. Quem já tem número já foi contado.`)); if (a.blob) b.append(photo(a, true)); else b.append(el('p', 'muted', 'Sem foto deste animal.'));
         const g = el('div', 'pair'), bt = (t, f, main) => { const x = el('button', 'btn' + (main ? ' primary' : ''), t); x.onclick = () => { f?.(); i++; next(); }; g.append(x); };
         bt('1 animal', () => answer(a, 'um'), 1); bt(a.species === 'bovino' ? 'Vaca e bezerro' : '2, um filhote', () => answer(a, 'dois', true), 1); bt('2 adultos', () => answer(a, 'dois', false)); bt('Repetido, tirar', () => answer(a, 'rep')); b.append(g); const s = el('button', 'link', 'Não sei'); s.style.cssText = 'display:block;margin:14px auto 0'; s.onclick = () => { i++; next(); }; b.append(s); }); }; next(); };
   let teaching = false;
@@ -276,7 +282,7 @@
   }
   function sheet(title, build) { const b = $('sheet-body'); b.replaceChildren(); $('sheet-title').textContent = title; build(b); document.documentElement.classList.add('locked'); if (!dlg.open) dlg.showModal(); if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur(); b.scrollTop = 0; }   // foco no título: campo de texto não pode abrir o teclado sozinho
   const seg = (opts, val, cb) => { const d = el('div', 'seg'); for (const [v, n] of opts) { const b = el('button', v === val ? 'on' : '', n); b.onclick = () => { [...d.children].forEach(c => c.classList.toggle('on', c === b)); cb(v); }; d.append(b); } return d; };
-  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) { const i = el('img', 'big-ph'); i.src = url(a.blob); i.alt = 'Foto do animal ' + a.n; b.append(i); } const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Ovino'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { if (a.twin) { const p = lot.animals.find(y => y.n === a.twin); if (p) answer(p, 'um'); } else if (a.off) { a.off = false; a.ans = 'um'; paintReport(); save(); } else answer(a, 'rep'); closeSheet(); }; b.append(x); if (!a.twin && !a.off && !twinOf(a)) { const t = el('button', 'btn', a.species === 'bovino' ? 'Tem um bezerro junto' : 'Tem um filhote junto'); t.style.cssText = 'width:100%;margin-top:10px'; t.id = 'a-twin'; t.onclick = () => { answer(a, 'dois', true); closeSheet(); }; b.append(t); } }); }
+  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) b.append(photo(a)); const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Ovino'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { if (a.twin) { const p = lot.animals.find(y => y.n === a.twin); if (p) answer(p, 'um'); } else if (a.off) { a.off = false; a.ans = 'um'; paintReport(); save(); } else answer(a, 'rep'); closeSheet(); }; b.append(x); if (!a.twin && !a.off && !twinOf(a)) { const t = el('button', 'btn', a.species === 'bovino' ? 'Tem um bezerro junto' : 'Tem um filhote junto'); t.style.cssText = 'width:100%;margin-top:10px'; t.id = 'a-twin'; t.onclick = () => { answer(a, 'dois', true); closeSheet(); }; b.append(t); } }); }
   function tips(then) { sheet('Para a conta sair certa', b => { const u = el('ul', 'steps'); for (const [t, d] of [['Filme uma passagem, não um bolo', 'Porteira, corredor ou carreador. Em fila a IA enxerga cada um.'], ['Fique parado e alto', 'Em cima da cerca ou da caminhonete, apontando um pouco para baixo.'], ['De lado e a uns 5 a 15 metros', 'O animal inteiro aparece, do focinho à cauda.'], ['Sol nas suas costas', 'Contra o sol o gado vira sombra e a IA perde animais.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } const g = el('button', 'btn primary', then ? 'Entendi, abrir câmera' : 'Entendi'); g.style.width = '100%'; g.id = 'tips-ok'; g.onclick = () => { Store.set({ seenTips: true }); closeSheet(); then?.(); }; b.append(u, g); }); }
   $('btn-tips').onclick = () => tips();
   $('btn-settings').onclick = () => sheet('Ajustes', b => {

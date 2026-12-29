@@ -1,4 +1,4 @@
-const V = 'ts-app-16', AI = 'ts-ai-1';
+const V = 'ts-app-17', AI = 'ts-ai-1';
 const SHELL = ['./', 'styles.css', 'store.js', 'report.js', 'app.js', 'ai-worker.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js', 'learn.js', 'manifest.webmanifest', 'fonts/archivo.woff2', 'icons/icon.svg', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V && x !== AI).map(x => caches.delete(x)))).then(() => self.clients.claim())));
