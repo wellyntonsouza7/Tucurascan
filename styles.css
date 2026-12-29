@@ -104,3 +104,5 @@ h2{margin:0;font-family:var(--serif);font-size:22px}
 .toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 24px);transform:translate(-50%,40px);background:#fff;color:#111;padding:12px 18px;border-radius:99px;font-size:14px;font-weight:600;opacity:0;transition:.3s;pointer-events:none;z-index:50;max-width:90%}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 #r-chart rect{stroke:none}
+.err-title{font-family:var(--serif);font-size:24px;margin:0;color:var(--accent)}
+.err-msg{margin:0;padding:0 28px;text-align:center;color:#fff;line-height:1.5}

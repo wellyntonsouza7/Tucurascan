@@ -39,20 +39,40 @@
   $('btn-clear').onclick = () => { if (confirm('Apagar todo o histórico?')) { saveHist([]); renderHistory(); } };
 
   /* ---------- modelo de IA ---------- */
+  const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
   function loadModel() {
     if (model) return Promise.resolve(model);
     if (modelPromise) return modelPromise;
     const bar = $('loading-bar');
-    bar.style.width = '15%';
+    bar.style.width = '10%';
     modelPromise = (async () => {
-      if (!window.cocoSsd) throw new Error('Biblioteca de IA não carregou. Verifique a internet.');
-      bar.style.width = '40%';
-      const m = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+      if (!window.tf || !window.cocoSsd) throw new Error('A IA não carregou. Verifique a internet e abra de novo.');
+      // tenta GPU (WebGL); se o aparelho não suportar, cai para CPU
+      try { await withTimeout(tf.ready(), 15000, 'webgl'); if (tf.getBackend() !== 'webgl') throw new Error('webgl'); }
+      catch { try { await tf.setBackend('cpu'); await tf.ready(); } catch { } }
+      bar.style.width = '35%';
+      const m = await withTimeout(cocoSsd.load({ base: 'lite_mobilenet_v2' }), 90000,
+        'Demorou demais para baixar o modelo de IA. Verifique a internet e tente de novo.');
       bar.style.width = '100%';
       model = m; return m;
     })().catch(e => { modelPromise = null; throw e; });
     return modelPromise;
   }
+
+  /* ---------- erros visíveis (nada de tela escura sem explicação) ---------- */
+  function showError(msg) {
+    console.error(msg);
+    const l = $('loading'); l.hidden = false;
+    l.innerHTML = '<p class="err-title">Algo deu errado</p><p class="err-msg"></p><button class="chip" id="err-back">Voltar</button>';
+    l.querySelector('.err-msg').textContent = msg;
+    $('err-back').onclick = () => { restoreLoading(); leaveScan(); };
+  }
+  function restoreLoading() {
+    $('loading').innerHTML = '<div class="spinner"></div><p id="loading-text">Carregando IA…</p><div class="bar"><div id="loading-bar"></div></div>';
+    $('loading').hidden = true;
+  }
+  addEventListener('error', e => { if ($('view-scan').classList.contains('active')) showError('Erro inesperado: ' + (e.message || 'desconhecido')); });
+  addEventListener('unhandledrejection', e => { if ($('view-scan').classList.contains('active') && !$('loading').hidden) showError(String(e.reason?.message || e.reason)); });
 
   /* ---------- fluxo de telas ---------- */
   function setStatus(txt, live) { $('status-text').textContent = txt; $('status').classList.toggle('live', !!live); }
@@ -61,23 +81,38 @@
     if (pop) { el.classList.add('pop'); setTimeout(() => el.classList.remove('pop'), 160); }
   }
 
-  async function openScan(m) {
+  async function openScan(m, file) {
     mode = m; resetSession(); show('scan');
     $('btn-speed').hidden = m !== 'file';
     $('hint').textContent = m === 'live'
       ? 'Posicione a linha por onde o gado vai passar e toque para começar.'
       : 'Ajuste a linha e toque para analisar o vídeo.';
-    $('loading').hidden = false; $('loading-text').textContent = 'Carregando IA…';
+    restoreLoading(); $('loading').hidden = false;
     try {
-      await loadModel();
-      if (m === 'live') await startCamera();
+      // IA e vídeo/câmera carregam ao mesmo tempo (antes era um depois do outro)
+      const setText = t => { const el = $('loading-text'); if (el) el.textContent = t; };
+      setText(m === 'live' ? 'Carregando IA e câmera…' : 'Abrindo vídeo e carregando IA…');
+      await Promise.all([loadModel(), m === 'live' ? startCamera() : openFile(file)]);
       $('loading').hidden = true; setStatus('Pronto', false);
       drawOverlay([]);
     } catch (e) {
-      console.error(e); $('loading').hidden = true;
-      toast(e.name === 'NotAllowedError' ? 'Permita o acesso à câmera' : (e.message || 'Erro ao iniciar'));
-      leaveScan();
+      const msg = e.name === 'NotAllowedError' ? 'Permita o acesso à câmera nas configurações do navegador e tente de novo.'
+        : e.name === 'NotFoundError' ? 'Nenhuma câmera encontrada neste aparelho.'
+        : (e.message || 'Erro ao iniciar');
+      showError(msg);
     }
+  }
+
+  function openFile(f) {
+    if (fileUrl) URL.revokeObjectURL(fileUrl);
+    fileUrl = URL.createObjectURL(f);             // não copia o arquivo para a memória
+    video.loop = false; video.muted = true; video.preload = 'auto'; video.src = fileUrl;
+    return new Promise((res, rej) => {
+      const done = () => { video.currentTime = 0; fitCanvas(); res(); };
+      video.onloadeddata = done;
+      video.onerror = () => rej(new Error('Não consegui abrir este vídeo. Tente outro (de preferência MP4).'));
+      setTimeout(() => rej(new Error('O vídeo demorou demais para abrir. Tente um vídeo menor ou mais curto.')), 60000);
+    });
   }
 
   async function startCamera() {
@@ -139,7 +174,7 @@
       if (t.hits < 2) continue;
       const b = t.box, x = r.x + b.x * r.w, y = r.y + b.y * r.h, w = b.w * r.w, h = b.h * r.h;
       const col = t.counted ? '#7ddc8a' : '#ffffff';
-      ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, 8); else ctx.rect(x, y, w, h); ctx.stroke();
       ctx.fillStyle = col; ctx.font = '700 12px Inter,sans-serif';
       const label = `#${t.id}${t.counted ? ' ✓' : ''}`; const tw = ctx.measureText(label).width + 10;
       ctx.fillRect(x, y - 20, tw, 20); ctx.fillStyle = '#10200f'; ctx.fillText(label, x + 5, y - 6);
@@ -243,12 +278,7 @@
   $('btn-upload').onclick = () => $('file-input').click();
   $('file-input').onchange = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    await openScan('file');
-    if ($('view-scan').classList.contains('active')) {
-      fileUrl = URL.createObjectURL(f); video.src = fileUrl; video.loop = false; video.muted = true;
-      await new Promise(r => video.onloadeddata = r);
-      video.currentTime = 0; fitCanvas(); drawOverlay([]);
-    }
+    await openScan('file', f);
   };
   $('btn-back').onclick = leaveScan;
   $('btn-start').onclick = () => { if (!running) start(); else finish(); };
@@ -273,4 +303,6 @@
   if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { }));
 
   renderHistory();
+  // baixa a IA em segundo plano assim que o app abre, para o 1º uso ser rápido
+  setTimeout(() => loadModel().catch(() => { }), 1500);
 })();

@@ -1,0 +1,74 @@
+const { test, expect } = require('@playwright/test');
+const path = require('path');
+
+const videoFile = (info) => path.join(__dirname, 'fixtures', info.project.metadata?.video === 'mp4' ? 'sample.mp4' : 'sample.webm');
+const luminance = async (page) => page.evaluate(() => {
+  // a tela inicial NÃO pode estar "toda escura sem conteúdo": texto e botões precisam estar visíveis
+  const h = document.querySelector('h1'); const r = h.getBoundingClientRect();
+  return { visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.top < innerHeight, color: getComputedStyle(h).color };
+});
+
+test.beforeEach(async ({ page }) => {
+  page.on('pageerror', e => { throw new Error('Erro de JS: ' + e.message); });
+});
+
+test('tela inicial aparece com título e botões', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('h1')).toContainText('Filme o gado');
+  await expect(page.locator('#btn-live')).toBeVisible();
+  await expect(page.locator('#btn-upload')).toBeVisible();
+  const l = await luminance(page); expect(l.visible).toBe(true);
+  // nada fora da tela na horizontal (layout quebrado)
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+});
+
+test('manifest e service worker válidos', async ({ page, request }) => {
+  const m = await (await request.get('/manifest.webmanifest')).json();
+  expect(m.display).toBe('standalone'); expect(m.icons.length).toBeGreaterThanOrEqual(3);
+  for (const i of m.icons) expect((await request.get('/' + i.src)).ok()).toBe(true);
+  await page.goto('/');
+});
+
+test('enviar vídeo: IA carrega, analisa e abre o relatório', async ({ page }, info) => {
+  await page.goto('/');
+  await page.setInputFiles('#file-input', videoFile(info));
+  await expect(page.locator('#view-scan')).toHaveClass(/active/);
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 90_000 });   // IA + vídeo prontos
+  await page.click('#btn-start');
+  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 60_000 });
+  await expect(page.locator('#r-total')).toHaveText('0');                  // vídeo de teste não tem gado
+  await page.click('#r-plus'); await expect(page.locator('#r-total')).toHaveText('1');
+  await page.click('#r-save');
+  await expect(page.locator('#history li')).toHaveCount(1);
+});
+
+test('vídeo inválido mostra erro na tela (não fica escuro)', async ({ page }) => {
+  await page.goto('/');
+  await page.setInputFiles('#file-input', { name: 'ruim.mp4', mimeType: 'video/mp4', buffer: Buffer.from('isto nao e um video') });
+  await expect(page.locator('.err-msg')).toBeVisible({ timeout: 90_000 });
+  await page.click('#err-back');
+  await expect(page.locator('#view-home')).toHaveClass(/active/);
+});
+
+test('ao vivo: câmera abre e contagem inicia/finaliza', async ({ page }, info) => {
+  test.skip(!!info.project.metadata?.noCamera, 'WebKit sem câmera falsa');
+  await page.goto('/');
+  await page.click('#btn-live');
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 90_000 });
+  const dims = await page.$eval('#video', v => [v.videoWidth, v.videoHeight]);
+  expect(dims[0]).toBeGreaterThan(0);
+  await page.click('#btn-start'); await page.waitForTimeout(2500);
+  await page.click('#btn-start');
+  await expect(page.locator('#view-report')).toHaveClass(/active/);
+});
+
+test('ao vivo sem câmera/permissão mostra mensagem clara', async ({ browser, baseURL }, info) => {
+  const ctx = await browser.newContext({ ...info.project.use, permissions: [] , baseURL });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' })); });
+  await page.goto('/');
+  await page.click('#btn-live');
+  await expect(page.locator('.err-msg')).toContainText('câmera', { timeout: 90_000 });
+  await ctx.close();
+});
