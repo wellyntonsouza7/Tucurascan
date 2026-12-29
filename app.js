@@ -106,12 +106,21 @@
   function openFile(f) {
     if (fileUrl) URL.revokeObjectURL(fileUrl);
     fileUrl = URL.createObjectURL(f);             // não copia o arquivo para a memória
-    video.loop = false; video.muted = true; video.preload = 'auto'; video.src = fileUrl;
+    video.loop = false; video.muted = true; video.defaultMuted = true; video.setAttribute('playsinline', '');
+    video.preload = 'auto'; video.src = fileUrl; video.load();
     return new Promise((res, rej) => {
-      const done = () => { video.currentTime = 0; fitCanvas(); res(); };
-      video.onloadeddata = done;
-      video.onerror = () => rej(new Error('Não consegui abrir este vídeo. Tente outro (de preferência MP4).'));
-      setTimeout(() => rej(new Error('O vídeo demorou demais para abrir. Tente um vídeo menor ou mais curto.')), 60000);
+      let settled = false;
+      const ok = () => {
+        if (settled || !(video.videoWidth > 0)) return; settled = true; clearTimeout(timer);
+        // iPhone/Safari só carrega os quadros depois de um "play": faz um play/pause rápido para preparar o 1º quadro
+        const p = video.play(); const back = () => { try { video.pause(); video.currentTime = 0; } catch { } fitCanvas(); res(); };
+        if (p && p.then) p.then(back, back); else back();
+      };
+      // iOS costuma disparar só loadedmetadata (não loadeddata) enquanto o vídeo não toca
+      ['loadedmetadata', 'loadeddata', 'canplay'].forEach(ev => video.addEventListener(ev, ok));
+      video.onerror = () => { if (!settled) { settled = true; clearTimeout(timer); rej(new Error('Não consegui abrir este vídeo. Tente outro (de preferência MP4 ou MOV do iPhone).')); } };
+      const timer = setTimeout(() => { if (!settled) { settled = true; rej(new Error('O vídeo demorou demais para abrir. Tente um vídeo menor ou mais curto.')); } }, 45000);
+      if (video.readyState >= 1) ok();
     });
   }
 
