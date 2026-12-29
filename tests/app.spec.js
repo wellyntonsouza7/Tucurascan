@@ -72,3 +72,21 @@ test('ao vivo sem câmera/permissão mostra mensagem clara', async ({ browser, b
   await expect(page.locator('.err-msg')).toContainText('câmera', { timeout: 90_000 });
   await ctx.close();
 });
+
+test('vídeo longo (75 s) abre e é analisado a 4×', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const { execFileSync } = require('child_process'); const fs = require('fs'); const os = require('os');
+  const mp4 = info.project.metadata?.video === 'mp4';
+  const out = path.join(os.tmpdir(), `longo-${info.project.name.replace(/\W/g, '')}.${mp4 ? 'mp4' : 'webm'}`);
+  try {
+    if (!fs.existsSync(out)) execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=75',
+      ...(mp4 ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-c:v', 'libvpx', '-b:v', '800k']), '-an', out]);
+  } catch { test.skip(true, 'ffmpeg indisponível'); }
+  await page.goto('/');
+  await page.setInputFiles('#file-input', out);
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 120_000 });
+  expect(await page.$eval('#video', v => v.duration)).toBeGreaterThan(60);
+  await page.click('#btn-speed'); await page.click('#btn-speed');          // 1× → 2× → 4×
+  await page.click('#btn-start');
+  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 180_000 });
+});

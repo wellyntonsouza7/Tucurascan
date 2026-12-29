@@ -91,7 +91,7 @@
     try {
       // IA e vídeo/câmera carregam ao mesmo tempo (antes era um depois do outro)
       const setText = t => { const el = $('loading-text'); if (el) el.textContent = t; };
-      setText(m === 'live' ? 'Carregando IA e câmera…' : 'Abrindo vídeo e carregando IA…');
+      setText(m === 'live' ? 'Carregando IA e câmera…' : 'Abrindo vídeo e carregando IA… vídeos grandes podem levar um pouco');
       await Promise.all([loadModel(), m === 'live' ? startCamera() : openFile(file)]);
       $('loading').hidden = true; setStatus('Pronto', false);
       drawOverlay([]);
@@ -113,13 +113,13 @@
       const ok = () => {
         if (settled || !(video.videoWidth > 0)) return; settled = true; clearTimeout(timer);
         // iPhone/Safari só carrega os quadros depois de um "play": faz um play/pause rápido para preparar o 1º quadro
-        const p = video.play(); const back = () => { try { video.pause(); video.currentTime = 0; } catch { } fitCanvas(); res(); };
-        if (p && p.then) p.then(back, back); else back();
+        const p = video.play(); let fin = false; const back = () => { if (fin) return; fin = true; try { video.pause(); video.currentTime = 0; } catch { } fitCanvas(); res(); };
+        if (p && p.then) { p.then(back, back); setTimeout(back, 1500); } else back();   // no iPhone o play() pode nunca responder: não espera
       };
       // iOS costuma disparar só loadedmetadata (não loadeddata) enquanto o vídeo não toca
       ['loadedmetadata', 'loadeddata', 'canplay'].forEach(ev => video.addEventListener(ev, ok));
       video.onerror = () => { if (!settled) { settled = true; clearTimeout(timer); rej(new Error('Não consegui abrir este vídeo. Tente outro (de preferência MP4 ou MOV do iPhone).')); } };
-      const timer = setTimeout(() => { if (!settled) { settled = true; rej(new Error('O vídeo demorou demais para abrir. Tente um vídeo menor ou mais curto.')); } }, 45000);
+      const timer = setTimeout(() => { if (!settled) { settled = true; rej(new Error('O vídeo demorou demais para abrir (mais de 3 minutos). Tente de novo ou use um vídeo mais curto.')); } }, 180000);
       if (video.readyState >= 1) ok();
     });
   }
