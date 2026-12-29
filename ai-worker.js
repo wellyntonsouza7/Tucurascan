@@ -80,6 +80,10 @@ async function snap(bmp, t, now) {
   const c = new OffscreenCanvas(320, 320), g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, x, y, side, side, 0, 0, 320, 320);
   d.pic = { q, blob: await c.convertToBlob({ type: 'image/jpeg', quality: .78 }) };
 }
+/** Só números (posição, cor média e nota de cada detecção), para descobrir por que uma conta saiu errada. */
+const r4 = v => Math.round(v * 1e4) / 1e4;
+const diag = live => ({ live, ms: Math.round(msAvg), threads: ort.env.wasm.numThreads, frames: log.map(f => ({ t: Math.round(f.t), a: r4(f.aspect), s: [r4(f.shift.dx), r4(f.shift.dy)], lum: Math.round(f.lum), wh: f.wh,
+  p: f.people.map(d => [d.x, d.y, d.w, d.h, d.score].map(r4)), d: f.dets.map(d => [...[d.x, d.y, d.w, d.h, d.score].map(r4), (d.rgb || []).map(Math.round), d.cls.map(v => Math.round(v * 100) / 100)]) })) });
 const bestPic = t => { let b = null; for (const d of t.dets || []) if (d.pic && (!b || d.pic.q > b.q)) b = d.pic; return b?.blob || null; };
 
 const mid = new OffscreenCanvas(8, 8), mx = mid.getContext('2d');
@@ -98,7 +102,7 @@ async function frame({ bmp: photo, t }) {
   const dets = animals.map(norm).filter(d => target === 'ave' ? kind(d) === 'ave' : target === 'auto' ? !(sawBig && kind(d) === 'ave') : kind(d) !== 'ave'), ppl = people.map(norm);
   const sw = 360, sh = Math.round(360 * aspect); small.width = sw; small.height = sh; sx.drawImage(bmp, 0, 0, sw, sh);
   const sd = sx.getImageData(0, 0, sw, sh).data; for (const d of dets) if (d.score >= .15) d.rgb = coatRGB(sd, sw, sh, d);
-  log.push({ t, dets, people: ppl, shift, aspect });
+  log.push({ t, dets, people: ppl, shift, aspect, lum: lum / gray.length, wh: [photo.width, photo.height] });
   const added = counter.update(dets, t, shift, aspect, ppl); frames++;
   const vis = counter.visible; await Promise.all(vis.filter(v => v.hits > 1).map(v => snap(photo, v, t)));
   // sinais de qualidade da filmagem
@@ -111,11 +115,11 @@ async function frame({ bmp: photo, t }) {
 }
 
 async function finish() {
-  let low = counter.count, high = counter.count;
+  const live = counter.count; let low = counter.count, high = counter.count;
   if (log.length > 5) { const c = consensus(HerdCounter, log, makeOpts, log.length > 3000 ? 9 : 25); counter = c.counter; low = c.low; high = c.high; }
   const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T);
   const n = Math.max(1, stats.n), wa = Math.max(1, stats.withAnimals);
-  postMessage({ type: 'done', sid, count: counter.count, low, high, doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
+  postMessage({ type: 'done', sid, count: counter.count, low, high, diag: diag(live), doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
     quality: { lum: stats.lum / n, move: stats.move / n, crowd: stats.crowd / wa, tiny: stats.tiny / wa, frames: stats.n },
     animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: bestPic(t), species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat })) });
 }

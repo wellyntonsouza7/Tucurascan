@@ -160,3 +160,14 @@ test('primeira abertura: boas-vindas, criar pasto e ver o relatório dele', asyn
   await page.locator('.nav [data-nav=groups]').click(); await expect(page.locator('#groups')).toContainText('Faltam 38'); await page.locator('#groups button').click(); await expect(page.locator('#g-lots li')).toHaveCount(1);
   await page.reload(); await expect(page.locator('#view-home')).toHaveClass(/active/);
 });
+
+test('apagar contagens: escolher uma e depois todas', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => { for (const i of [1, 2, 3]) await Store.save({ id: 'x' + i, date: Date.now() - i * 1000, mode: 'file', durMs: 9000, lot: 'Lote ' + i, note: '', expected: null, extra: 10 + i, events: [], animals: [] }); });
+  await page.reload(); await page.locator('.nav [data-nav=history]').click(); await expect(page.locator('#history li')).toHaveCount(3);
+  await page.click('#btn-pick'); await page.locator('#history button', { hasText: 'Lote 2' }).click(); await expect(page.locator('#h-del')).toHaveText('Apagar 1');
+  if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO });
+  await page.click('#h-del'); await page.click('#h-yes'); await expect(page.locator('#history li')).toHaveCount(2); await expect(page.locator('#history')).not.toContainText('Lote 2');
+  await page.click('#btn-pick'); await page.click('#h-all'); await page.click('#h-del'); await page.click('#h-yes'); await expect(page.locator('#history li')).toHaveCount(0);
+  await page.reload(); await expect(page.locator('#recent-wrap')).toBeHidden();
+});

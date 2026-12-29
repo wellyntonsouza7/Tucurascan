@@ -91,10 +91,12 @@
 
   <!-- RELATÓRIOS -->
   <section id="view-history" class="view">
-    <header class="top"><h2 class="page">Relatórios</h2><button class="link" id="btn-csv-all">Baixar planilha</button></header>
+    <header class="top"><h2 class="page">Relatórios</h2><button class="link danger-t" id="btn-pick">Apagar</button></header>
     <div class="chips" id="h-filter" role="group" aria-label="Filtrar por lote"></div>
     <div class="trend" id="trend"></div>
     <ul class="lots" id="history"></ul>
+    <button class="link" id="btn-csv-all">Baixar planilha</button>
+    <div class="h-bar" id="h-bar" hidden><button class="btn" id="h-all">Marcar todas</button><button class="btn del" id="h-del">Apagar</button></div>
     <p class="empty" id="history-empty">Nenhum relatório ainda. Toque no botão amarelo para contar.</p>
   </section>
 
@@ -137,6 +139,7 @@
     <h2>Dados do lote</h2>
     <div class="form"><label>Lote ou pasto<input id="r-lot" type="text" maxlength="50" list="lots-dl" placeholder="Lote 3, Pasto Sul"></label><datalist id="lots-dl"></datalist><label>Observação<input id="r-note" type="text" maxlength="140" placeholder="Embarque, vacina, comprador"></label></div>
     <div class="cta two"><button class="btn primary" id="r-share"><svg><use href="#i-share"/></svg>Enviar relatório</button><button class="btn" id="r-csv">Planilha</button><button class="btn" id="r-print">PDF</button></div>
+    <button class="link diag" id="r-diag" hidden>A conta saiu errada? Enviar diagnóstico</button>
     <button class="link danger" id="r-delete">Apagar esta contagem</button>
   </section>
 </main>

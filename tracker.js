@@ -27,16 +27,21 @@
     return { dx: (bx + sub(cost(bx - 1, by), c0, cost(bx + 1, by))) / w, dy: (by + sub(cost(bx, by - 1), c0, cost(bx, by + 1))) / w };
   }
 
-  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.6, flat: 2.2 };
+  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200 };
 
   class HerdCounter {
     constructor(o = {}) { this.o = { ...DEFAULTS, ...o }; this.reset(); }
-    reset() { this.tracks = []; this.nextId = 1; this.count = 0; this.doubtful = 0; this.peak = 0; this.events = []; this.all = []; this.cam = { x: 0, y: 0 }; this.visible = []; }
+    reset() { this.tracks = []; this.nextId = 1; this.count = 0; this.doubtful = 0; this.peak = 0; this.events = []; this.all = []; this.folks = []; this.cam = { x: 0, y: 0 }; this.visible = []; }
 
     /** dets: {x,y,w,h,score,rgb,cls} em fração do quadro. aspect = altura/largura. shift = estimateShift(). */
     update(dets, now, shift = { dx: 0, dy: 0 }, aspect = 1, people = []) {
       dets = dets.filter(d => !people.some(p => iou(p, d) > 0.42 || inter(p, d) / area(d) > 0.72));   // é a pessoa, não um animal
       const o = this.o; this.cam.x -= shift.dx; this.cam.y -= shift.dy;
+      // a pessoa que a IA deixou de ver por um instante continua ali: não pode virar animal
+      this.folks = this.folks.filter(f => now - f.t <= o.folk);
+      const ghosts = this.folks.map(f => ({ x: f.x - this.cam.x, y: (f.y - this.cam.y) / aspect, w: f.w, h: f.h }));
+      dets = dets.filter(d => !ghosts.some(p => iou(p, d) > 0.45 || inter(p, d) / area(d) > 0.8));
+      for (const p of people) this.folks.push({ x: p.x + this.cam.x, y: p.y * aspect + this.cam.y, w: p.w, h: p.h, t: now });
       const D = dets.filter(d => d.score >= o.low).map(d => ({ x: d.x + this.cam.x, y: d.y * aspect + this.cam.y, w: d.w, h: d.h * aspect, score: d.score, rgb: d.rgb, cls: d.cls, src: d,
         cut: d.x < 0.012 || d.x + d.w > 0.988 }));
       // pés tapados por outro animal mais à frente: a altura medida não vale
@@ -75,10 +80,13 @@
         if (o.accept && !o.accept(t)) continue;   // não é o tipo de animal que se quer contar
         // muito achatado = lombo aparecendo atrás de outro, telhado, cocho... só conta se aparecer o corpo
         if (t.box.w / t.box.h > o.flat) continue;
+        if (t.score < o.sure) continue;                    // precisa ter aparecido com clareza ao menos uma vez
+        // pedaço (cabeça, lombo no meio do bolo): bem menor que os animais já contados à mesma distância
+        if (this.all.length >= 5) { const foot = t.box.y + t.box.h, hs = this.all.map(u => [Math.abs(u.foot - foot), u.tall]).sort((a, b) => a[0] - b[0]).slice(0, 9).map(v => v[1]).sort((a, b) => a - b); if (t.box.h < hs[hs.length >> 1] * o.piece) continue; }
         // nasceu "dentro" de um animal já contado? provavelmente é parte dele / do bolo: dúvida, não conta
         const inside = this.tracks.some(u => u.counted && now - u.last < 1500 && inter(u.box, t.box) / area(t.box) > o.crowd && inter(u.box, t.box) / area(u.box) > 0.25);
         if (inside) { if (!t.wait) t.wait = now; if (now - t.wait < 1500) continue; t.doubt = true; this.doubtful++; continue; }
-        t.counted = true; t.id = ++this.count; t.countedAt = now; this.all.push(t); this.events.push({ t: now, id: t.id }); added.push(t);
+        t.counted = true; t.id = ++this.count; t.countedAt = now; t.foot = t.box.y + t.box.h; t.tall = t.box.h; this.all.push(t); this.events.push({ t: now, id: t.id }); added.push(t);
       }
       this.tracks = this.tracks.filter(t => now - t.last <= (t.counted ? o.memory : o.active));
       this.visible = [...hit]; this.peak = Math.max(this.peak, hi.length);

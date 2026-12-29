@@ -47,3 +47,15 @@ test('consenso: quadros perdidos não mudam o total', () => {
   const { consensus } = require('../consensus.js'), log = drop => Array.from({ length: 60 }, (_, f) => ({ t: f * 200, shift: { dx: 0, dy: 0 }, aspect: 1, people: [], dets: [0, 1, 2, 3].map(k => ({ x: .05 + k * .24, y: .3 + f * .004, w: .15, h: .12, score: .8 })) })).filter((_, f) => f % 7 !== drop);
   for (const d of [-1, 0, 3, 5]) { const c = consensus(HerdCounter, log(d)); assert.strictEqual(c.count, 4); assert.strictEqual(c.counter.all.length, 4); }
 });
+test('pessoa que a IA perde de vista por 1 s não vira animal', () => {
+  const hc = new HerdCounter(), b = { x: .4, y: .4, w: .08, h: .2 };
+  for (let f = 0; f < 30; f++) hc.update([{ ...b, score: .8 }], f * 200, undefined, 1, f % 5 ? [] : [b]);
+  assert.strictEqual(hc.count, 0);
+});
+test('pedaço de animal e aparição sem clareza não contam', () => {
+  const hc = new HerdCounter(), boi = k => ({ x: .02 + k * .16, y: .3, w: .13, h: .1, score: .85 });
+  for (let f = 0; f < 15; f++) hc.update([0, 1, 2, 3, 4, 5].map(boi).slice(0, 6), f * 200);
+  assert.strictEqual(hc.count, 6);
+  for (let f = 15; f < 30; f++) hc.update([...[0, 1, 2, 3, 4, 5].map(boi), { x: .3, y: .6, w: .05, h: .03, score: .9 }, { x: .6, y: .6, w: .13, h: .1, score: .5 }], f * 200);
+  assert.strictEqual(hc.count, 6);
+});
