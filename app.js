@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '13';
+  const VERSION = '14';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -108,7 +108,7 @@
 
   /* ---------- vídeo enviado: toca e analisa junto; pausa só se a IA ficar para trás ---------- */
   function startFile() {
-    run.on = true; AI.send({ type: 'reset', sid: run.sid, target: S().target }); AI.busy = false; run.next = 0; hint('Contando');
+    run.on = true; AI.send({ type: 'reset', sid: run.sid, target: S().target, level: Learn.level(Store.memory().lots, run.mode) }); AI.busy = false; run.next = 0; hint('Contando');
     run.rate = Math.max(.5, Math.min(3, (STEP * 1000) / Math.max(40, AI.ms * 1.25))); video.currentTime = 0; video.playbackRate = run.rate; run.wall = performance.now();
     video.onended = () => { if (run) { run.ended = true; pump(); } };
     play(); watch(); run.seen = performance.now(); checkStall(run);
@@ -159,12 +159,12 @@
 
   /* ---------- ao vivo ---------- */
   async function startLive() {
-    run.on = true; run.t0 = performance.now(); AI.send({ type: 'reset', sid: run.sid, target: S().target }); AI.busy = false; $('btn-start').classList.add('running'); $('btn-start').setAttribute('aria-label', 'Terminar contagem'); const me = run; startRec(me); let last = -1e9;
+    run.on = true; run.t0 = performance.now(); AI.send({ type: 'reset', sid: run.sid, target: S().target, level: Learn.level(Store.memory().lots, run.mode) }); AI.busy = false; $('btn-start').classList.add('running'); $('btn-start').setAttribute('aria-label', 'Terminar contagem'); const me = run; startRec(me); let last = -1e9;
     (function loop() { if (run !== me || !me.on) return; const n = performance.now(); if (!AI.busy && n - last >= STEP * 1000 - 8 && video.readyState >= 2) { last = n; sendFrame(n - me.t0); } requestAnimationFrame(loop); })();
   }
   function finish() { if (!run || run.finishing) return; run.finishing = true; run.on = false; run.info = [video.videoWidth, video.videoHeight, video.duration]; run.dur = run.mode === 'file' ? video.currentTime * 1000 : performance.now() - run.t0; stopRec(run); video.pause(); hint('Fechando a conta'); AI.send({ type: 'finish', sid: run.sid }); }
   AI.ondone = async m => {
-    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, gid: r.group?.id || null, lot: r.group?.name || '', note: '', expected: r.group?.expected || null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), low: m.low, high: m.high, diag: JSON.stringify({ versao: VERSION, ua: navigator.userAgent, iso: self.crossOriginIsolated === true, modo: r.mode, alvo: S().target, total: m.count, faixa: [m.low, m.high], video: r.info, quadroAQuadro: !!r.seek, pausas: r.holds || 0, ...m.diag }), doubtful: m.doubtful, peak: m.peak, quality: m.quality };
+    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, gid: r.group?.id || null, lot: r.group?.name || '', note: '', expected: r.group?.expected || null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), low: m.low, high: m.high, diag: JSON.stringify({ versao: VERSION, ua: navigator.userAgent, iso: self.crossOriginIsolated === true, modo: r.mode, alvo: S().target, nivel: Learn.level(Store.memory().lots, r.mode), total: m.count, faixa: [m.low, m.high], video: r.info, quadroAQuadro: !!r.seek, pausas: r.holds || 0, ...m.diag }), doubtful: m.doubtful, peak: m.peak, quality: m.quality };
     if (r.recDone) { const c = await Promise.race([r.recDone, new Promise(k => setTimeout(k, 4000))]); if (run !== r) return; if (c) clip = { ...c, id: lot.id }; }
     stopMedia(); openReport(lot); try { await Store.save(lot); navigator.storage?.persist?.(); } catch { toast('Sem espaço para guardar no aparelho'); }
   };
@@ -197,13 +197,49 @@
         const g = el('div', 'pair'), bt = (t, c, main) => { const x = el('button', 'btn' + (main ? ' primary' : ''), t); x.onclick = () => { if (c) { a.cat = c; paintReport(); save(); } i++; next(); }; g.append(x); };
         bt('Tem: vaca', 'vaca', 1); bt('Não tem: boi', 'boi', 1); bt('É bezerro' + (a.size === 'bezerro' ? ' (IA acha)' : ''), 'bezerro'); bt('Não dá para ver', null); b.append(g); }); }; next(); };
   const restCat = () => Report.CATS[Report.main(lot)][0], unmarked = a => !a.off && a.species === Report.main(lot) && !a.cat && !(a.species === 'bovino' && a.size === 'bezerro');
+  /* conferir fotos em dúvida e ensinar a IA */
+  const YOUNG = { bovino: 'bezerro', equino: 'potro', ovino: 'cordeiro', ave: 'pinto' }, twinOf = a => lot.animals.find(x => x.twin === a.n);
+  const doubts = () => { const m = Learn.model(Store.memory()); return lot.animals.filter(a => a.f && !a.twin && !a.ans && !a.off).map(a => { const p = Learn.suspect(a.f, m); return [a, Math.max(p.dois, p.rep * 1.15)]; }).filter(x => x[1] >= .3).sort((a, b) => b[1] - a[1]).map(x => x[0]); };
+  const dropTwin = a => { const t = twinOf(a); if (t) lot.animals.splice(lot.animals.indexOf(t), 1); };
+  /** Resposta sobre uma foto: 'um', 'dois' (young = o segundo é filhote) ou 'rep' (repetido, sai da conta). */
+  function answer(a, ans, young) {
+    dropTwin(a); a.ans = ans; a.off = ans === 'rep';
+    if (ans === 'dois') lot.animals.splice(lot.animals.indexOf(a) + 1, 0, { n: a.n + 'b', twin: a.n, at: a.at, blob: a.blob, species: a.species, size: young ? 'bezerro' : 'adulto', cat: young ? YOUNG[a.species] || null : null, coat: a.coat });
+    paintAlbum(); paintReport(); save();
+  }
+  function paintTeach() {
+    const D = doubts(), can = lot.animals.some(a => a.f), t = Store.total(lot), same = lot.taught === t; $('r-teach').hidden = !can; if (!can) return;
+    $('r-review').hidden = !D.length; $('r-review').textContent = D.length > 1 ? `Conferir ${D.length} fotos` : 'Conferir 1 foto'; $('r-ok').disabled = same; $('r-ok').textContent = same ? `A IA aprendeu com os ${t}` : `O certo é ${t}: ensinar a IA`;
+    $('r-teach-t').textContent = D.length ? 'Nestas fotos pode haver dois animais juntos ou um repetido. Você responde e a IA aprende.' : same ? 'Se corrigir mais alguma coisa, ensine de novo.' : 'Corrija o que estiver errado e confirme o total. A próxima conta usa o que você ensinou.';
+  }
+  $('r-review').onclick = () => { const Q = doubts(); let i = 0;
+    const next = () => { const a = Q[i]; if (!a) return sheet('Conferido', b => { b.append(el('p', 'muted', `O total ficou em ${Store.total(lot)}. Se esse é o número certo do lote, confirme para a IA aprender. Se ainda não é, corrija nas fotos ou no + e −.`)); const g = el('div', 'pair'), y = el('button', 'btn primary', 'Está certo'), n = el('button', 'btn', 'Ainda não'); y.onclick = () => { closeSheet(); teach(); }; n.onclick = closeSheet; g.append(y, n); b.append(g); });
+      sheet('Quantos animais aqui?', b => { b.append(el('p', 'muted', `Foto ${i + 1} de ${Q.length}. Se o outro animal já tem foto própria, responda 1.`)); if (a.blob) { const m = el('img', 'big-ph'); m.src = url(a.blob); m.alt = 'Foto do animal ' + a.n; b.append(m); } else b.append(el('p', 'muted', 'Sem foto deste animal.'));
+        const g = el('div', 'pair'), bt = (t, f, main) => { const x = el('button', 'btn' + (main ? ' primary' : ''), t); x.onclick = () => { f?.(); i++; next(); }; g.append(x); };
+        bt('1 animal', () => answer(a, 'um'), 1); bt(a.species === 'bovino' ? 'Vaca e bezerro' : '2, um filhote', () => answer(a, 'dois', true), 1); bt('2 adultos', () => answer(a, 'dois', false)); bt('Repetido, tirar', () => answer(a, 'rep')); b.append(g); const s = el('button', 'link', 'Não sei'); s.style.cssText = 'display:block;margin:14px auto 0'; s.onclick = () => { i++; next(); }; b.append(s); }); }; next(); };
+  let teaching = false;
+  async function teach() {
+    if (teaching) return; teaching = true; const l = lot, total = Store.total(l), twins = l.animals.filter(a => a.twin && !a.off).length; $('r-ok').disabled = true; $('r-ok').textContent = 'Aprendendo';
+    try {
+      let frames = null; try { frames = JSON.parse(l.diag).frames; } catch { }
+      // o vaca-com-bezerro numa caixa só não é erro de rigor: fica fora desta parte e vai para a das fotos
+      const counts = !frames?.length ? null : await new Promise((ok, no) => { const w = new Worker('ai-worker.js'), end = f => v => { clearTimeout(t); w.terminate(); f(v); }, t = setTimeout(() => end(no)(new Error('demorou')), 60000); w.onmessage = e => e.data.type === 'learned' ? end(ok)(e.data.counts) : e.data.type === 'error' && end(no)(new Error(e.data.message)); w.onerror = () => end(no)(new Error('falhou')); w.postMessage({ type: 'learn', id: l.id, target: l.target || 'auto', frames }); });
+      Store.setMemory(Learn.teach(Store.memory(), { id: l.id, mode: l.mode, want: Math.max(0, total - twins), counts, samples: l.animals.filter(a => a.f && a.ans).map(a => ({ f: a.f, a: a.ans })) }));
+      l.taught = total; await Store.save(l).catch(() => { }); toast('A IA aprendeu com esta contagem');
+    } catch (e) { console.warn(e); toast('Não consegui ensinar agora. Tente de novo.'); }
+    teaching = false; if (lot === l) paintTeach();
+  }
+  $('r-ok').onclick = teach;
   let saveT; const save = () => { clearTimeout(saveT); const l = lot; saveT = setTimeout(() => Store.save(l).catch(() => { }), 250); };
   function openReport(l) {
     lot = l; urls.forEach(URL.revokeObjectURL); urls = []; $('r-date').textContent = Report.fmtDate(l.date); $('r-dur').textContent = l.durMs ? (l.mode === 'live' ? 'ao vivo, ' : 'vídeo, ') + Report.fmtDur(l.durMs) : ''; $('r-lot').value = l.lot; $('r-note').value = l.note; $('r-expected').value = l.expected ?? '';
-    const A = $('r-album'); A.replaceChildren(); l.animals.forEach(a => { const b = el('button'); if (a.blob) { const i = el('img'); i.src = url(a.blob); i.alt = ''; b.append(i); } b.append(el('em', '', a.n)); b.setAttribute('aria-label', 'Animal ' + a.n); b._a = a; b.onclick = () => { if (!brush) return animalSheet(a); a.species = Report.main(lot); a.cat = a.cat === brush ? null : brush; navigator.vibrate?.(10); paintReport(); save(); }; A.append(b); });
-    paintClip(); $('r-diag').hidden = !l.diag; $('r-range').hidden = !(l.high > l.low); $('r-range').textContent = `A IA refez a conta várias vezes: ficou entre ${l.low} e ${l.high}.`; brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
+    paintAlbum(); paintClip(); $('r-diag').hidden = !l.diag; $('r-range').hidden = !(l.high > l.low); $('r-range').textContent = `A IA refez a conta várias vezes: ficou entre ${l.low} e ${l.high}.`; brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
+  }
+  function paintAlbum() {
+    const A = $('r-album'); A.replaceChildren(); lot.animals.forEach(a => { const b = el('button'); if (a.blob) { const i = el('img'); i.src = url(a.blob); i.alt = ''; b.append(i); } b.append(el('em', '', a.n)); b.setAttribute('aria-label', 'Animal ' + a.n); b._a = a; b.onclick = () => { if (!brush) return animalSheet(a); a.species = Report.main(lot); a.cat = a.cat === brush ? null : brush; navigator.vibrate?.(10); paintReport(); save(); }; A.append(b); });
   }
   function paintReport() {
+    paintTeach();
     const l = lot, t = Store.total(l), on = l.animals.filter(a => !a.off).length; $('r-total').textContent = t; $('r-total').classList.toggle('n4', t > 999); $('r-adj').textContent = l.extra ? `${on} pela IA, ${l.extra > 0 ? '+' : '−'}${Math.abs(l.extra)} na mão` : Report.unit(l);
     $('r-album-n').textContent = l.animals.length ? `${on} de ${l.animals.length}` : 'sem fotos';
     for (const b of $('r-album').children) { b.classList.toggle('off', !!b._a.off); b.querySelector('small')?.remove(); const a = b._a, sug = a.species === 'bovino' && a.size === 'bezerro' ? 'bezerro?' : a.species !== Report.main(l) ? { bovino: 'boi?', equino: 'cavalo?', ovino: 'ovino?', ave: 'ave?' }[a.species] : '', tag = a.cat ? Report.catName(a.cat).toLowerCase() : sug; if (tag) b.append(el('small', a.cat ? '' : 'ai', tag)); }
@@ -239,18 +275,19 @@
   }
   function sheet(title, build) { const b = $('sheet-body'); b.replaceChildren(); $('sheet-title').textContent = title; build(b); document.documentElement.classList.add('locked'); if (!dlg.open) dlg.showModal(); if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur(); b.scrollTop = 0; }   // foco no título: campo de texto não pode abrir o teclado sozinho
   const seg = (opts, val, cb) => { const d = el('div', 'seg'); for (const [v, n] of opts) { const b = el('button', v === val ? 'on' : '', n); b.onclick = () => { [...d.children].forEach(c => c.classList.toggle('on', c === b)); cb(v); }; d.append(b); } return d; };
-  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) { const i = el('img', 'big-ph'); i.src = url(a.blob); i.alt = 'Foto do animal ' + a.n; b.append(i); } const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Ovino'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { a.off = !a.off; paintReport(); save(); closeSheet(); }; b.append(x); }); }
+  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) { const i = el('img', 'big-ph'); i.src = url(a.blob); i.alt = 'Foto do animal ' + a.n; b.append(i); } const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Ovino'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { if (a.twin) { const p = lot.animals.find(y => y.n === a.twin); if (p) answer(p, 'um'); } else if (a.off) { a.off = false; a.ans = 'um'; paintReport(); save(); } else answer(a, 'rep'); closeSheet(); }; b.append(x); if (!a.twin && !a.off && !twinOf(a)) { const t = el('button', 'btn', a.species === 'bovino' ? 'Tem um bezerro junto' : 'Tem um filhote junto'); t.style.cssText = 'width:100%;margin-top:10px'; t.id = 'a-twin'; t.onclick = () => { answer(a, 'dois', true); closeSheet(); }; b.append(t); } }); }
   function tips(then) { sheet('Para a conta sair certa', b => { const u = el('ul', 'steps'); for (const [t, d] of [['Filme uma passagem, não um bolo', 'Porteira, corredor ou carreador. Em fila a IA enxerga cada um.'], ['Fique parado e alto', 'Em cima da cerca ou da caminhonete, apontando um pouco para baixo.'], ['De lado e a uns 5 a 15 metros', 'O animal inteiro aparece, do focinho à cauda.'], ['Sol nas suas costas', 'Contra o sol o gado vira sombra e a IA perde animais.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } const g = el('button', 'btn primary', then ? 'Entendi, abrir câmera' : 'Entendi'); g.style.width = '100%'; g.id = 'tips-ok'; g.onclick = () => { Store.set({ seenTips: true }); closeSheet(); then?.(); }; b.append(u, g); }); }
   $('btn-tips').onclick = () => tips();
   $('btn-settings').onclick = () => sheet('Ajustes', b => {
     const s = S(), row = (n, c) => { const r = el('label', 'row', n); r.append(c); b.append(r); }, sw = k => { const i = el('input', 'sw'); i.type = 'checkbox'; i.checked = s[k]; i.onchange = () => Store.set({ [k]: i.checked }); return i; };
     const f = el('input'); f.type = 'text'; f.value = s.farm; f.maxLength = 40; f.placeholder = 'Aparece no relatório'; f.oninput = () => Store.set({ farm: f.value }); row('Fazenda', f); row('Som a cada animal', sw('sound')); row('Vibrar a cada animal', sw('vibrate')); row('Gravar vídeo ao contar ao vivo', sw('record'));
     if (!standalone()) { const i = el('button', 'link', 'Como instalar'); i.onclick = install; row('Instalar no celular', i); }
+    const M = Store.memory(); if (M.lots.length || M.samples.length) { const lv = ['mais rígida', 'pouco mais rígida', 'padrão', 'pouco mais solta', 'mais solta'], x = el('button', 'link', 'Esquecer'); x.id = 'ai-forget'; x.onclick = () => { if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Apagar mesmo?'; return; } Store.setMemory(null); closeSheet(); toast('A IA voltou ao padrão'); }; row(`A IA aprendeu com ${M.lots.length} ${M.lots.length === 1 ? 'contagem' : 'contagens'} e ${M.samples.length} ${M.samples.length === 1 ? 'foto' : 'fotos'}`, x); b.append(el('p', 'muted sm', `Conta por vídeo: ${lv[Learn.level(M.lots, 'file') + 2]}. Ao vivo: ${lv[Learn.level(M.lots, 'live') + 2]}.`)); }
     b.append(el('p', 'muted sm', `Gratuito. Vídeos e fotos ficam só neste aparelho.${AI.ok ? ` IA usando ${AI.threads} ${AI.threads > 1 ? 'núcleos' : 'núcleo'}, ${Math.round(AI.ms)} ms por quadro.` : ''} Detector YOLOX (Apache 2.0). Versão ${VERSION}.`));
   });
 
   /* ---------- lotes ---------- */
-  function lotItem(l) { const li = el('li'), b = el('button'), ph = el('span', 'ph'), m = el('span', 'm'), P = l.animals.filter(a => a.blob && !a.off).slice(0, 4), use = P.length >= 4 ? P : P.slice(0, 1); if (use.length === 1) ph.classList.add('one'); use.forEach(a => { const i = el('img'); i.src = url(a.blob); i.alt = ''; ph.append(i); }); m.append(el('b', '', l.lot || 'Sem lote')); const d = l.expected ? Store.total(l) - l.expected : 0; m.append(el('span', '', new Date(l.date).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))); if (d) { m.append(document.createElement('br'), el('span', 'miss', d < 0 ? `faltam ${-d}` : `sobram ${d}`)); } b.append(ph, m, el('span', 'n', Store.total(l))); if (picking) { b.setAttribute('aria-pressed', picking.has(l.id)); b.classList.toggle('sel', picking.has(l.id)); } b.onclick = () => { if (!picking) return openReport(l); picking.has(l.id) ? picking.delete(l.id) : picking.add(l.id); b.classList.toggle('sel', picking.has(l.id)); b.setAttribute('aria-pressed', picking.has(l.id)); paintPick(); }; li.append(b); return li; }
+  function lotItem(l) { const li = el('li'), b = el('button'), ph = el('span', 'ph'), m = el('span', 'm'), P = l.animals.filter(a => a.blob && !a.off && !a.twin).slice(0, 4), use = P.length >= 4 ? P : P.slice(0, 1); if (use.length === 1) ph.classList.add('one'); use.forEach(a => { const i = el('img'); i.src = url(a.blob); i.alt = ''; ph.append(i); }); m.append(el('b', '', l.lot || 'Sem lote')); const d = l.expected ? Store.total(l) - l.expected : 0; m.append(el('span', '', new Date(l.date).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))); if (d) { m.append(document.createElement('br'), el('span', 'miss', d < 0 ? `faltam ${-d}` : `sobram ${d}`)); } b.append(ph, m, el('span', 'n', Store.total(l))); if (picking) { b.setAttribute('aria-pressed', picking.has(l.id)); b.classList.toggle('sel', picking.has(l.id)); } b.onclick = () => { if (!picking) return openReport(l); picking.has(l.id) ? picking.delete(l.id) : picking.add(l.id); b.classList.toggle('sel', picking.has(l.id)); b.setAttribute('aria-pressed', picking.has(l.id)); paintPick(); }; li.append(b); return li; }
   /* apagar contagens: escolher uma, várias ou todas */
 
   function paintPick() { $('h-bar').hidden = !picking; $('btn-pick').textContent = picking ? 'Cancelar' : 'Apagar'; $('btn-pick').hidden = !shown.length; $('btn-csv-all').hidden = !shown.length || !!picking; if (picking) { $('h-del').disabled = !picking.size; $('h-del').textContent = picking.size ? `Apagar ${picking.size}` : 'Toque nas contagens'; $('h-all').textContent = picking.size === shown.length ? 'Desmarcar' : 'Marcar todas'; } }

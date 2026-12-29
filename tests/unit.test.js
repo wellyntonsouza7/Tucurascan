@@ -64,3 +64,20 @@ test('lombo com os pés tampados pelo bolo não conta; solto, conta', () => {
   assert.strictEqual(run(.42), 1);
   assert.strictEqual(run(.2), 2);
 });
+
+const Learn = require('../learn.js');
+test('aprendizado: conta confirmada move no máximo um nível por vez e ignora diferença pequena', () => {
+  const l = (want, counts, mode = 'file') => ({ mode, want, counts });
+  assert.strictEqual(Learn.level([], 'file'), 0);
+  assert.strictEqual(Learn.level([l(38, [34, 35, 39, 41, 43])], 'file'), 0);     // errou 1: não mexe
+  assert.strictEqual(Learn.level([l(34, [34, 35, 39, 41, 43])], 'file'), -1);     // uma conta: um nível só
+  assert.strictEqual(Learn.level([l(34, [34, 36, 39, 41, 43]), l(33, [33, 36, 39, 41, 43])], 'file'), -2);
+  assert.strictEqual(Learn.level([l(43, [34, 35, 39, 41, 43])], 'live'), 0);      // vídeo não ensina o ao vivo
+});
+test('aprendizado: respostas mudam quais fotos são apontadas, e ensinar de novo não duplica', () => {
+  let m = Learn.empty(); const par = [.4, 1, .85, 1], um = [0, 1, .85, 1], p = f => Learn.suspect(f, Learn.model(m)).dois;
+  assert.ok(p(par) > .5 && p(um) < .2); const antes = p(par);
+  const t = { id: 'x', mode: 'file', want: 10, counts: [8, 9, 10, 11, 12], samples: Array(12).fill({ f: par, a: 'um' }) };
+  m = Learn.teach(m, t); m = Learn.teach(m, t);
+  assert.strictEqual(m.lots.length, 1); assert.strictEqual(m.samples.length, 12); assert.ok(p(par) < antes - .2);
+});

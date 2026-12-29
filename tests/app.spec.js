@@ -183,3 +183,24 @@ test('ajustes: não abre o teclado e fecha no X, puxando e tocando fora', async 
   await open(); await page.waitForTimeout(350); await page.mouse.click(150, 20); await expect(dlg).toBeHidden();
   expect(await page.evaluate(() => [document.documentElement.classList.contains('locked'), getComputedStyle(document.querySelector('#btn-settings')).touchAction])).toEqual([false, 'manipulation']);
 });
+
+test('conferir fotos: vaca com bezerro vira 2, repetido sai, e a IA aprende', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    // 3 animais andando soltos por 6 s, como a IA teria visto
+    const frames = Array.from({ length: 30 }, (_, i) => ({ t: i * 200, a: 1, s: [0, 0], lum: 100, wh: [720, 720], p: [], d: [0, 1, 2].map(k => [.05 + k * .32, .4, .2, .16, .9, [200, 200, 200], [0, 0, 0, 0, .9, 0, 0, 0, 0, 0]]) }));
+    const f = [[.4, 1, .85, 1], [0, 1.8, .7, .7], [0, 1, .9, 1]];
+    return Store.save({ id: 'c1', date: Date.now(), mode: 'file', target: 'auto', durMs: 6000, lot: 'C', note: '', expected: null, extra: 0, low: 3, high: 3, events: [], diag: JSON.stringify({ frames }), animals: [1, 2, 3].map(n => ({ n, at: n, blob: null, species: 'bovino', size: 'adulto', coat: 'clara', f: f[n - 1] })) });
+  });
+  await page.reload(); await page.locator('#recent button').first().click(); const sh = t => page.locator('#sheet button', { hasText: t }).click();
+  await expect(page.locator('#r-review')).toHaveText('Conferir 2 fotos'); await page.click('#r-review');
+  await sh('Vaca e bezerro'); await sh('Repetido'); await expect(page.locator('#sheet-title')).toHaveText('Conferido'); await expect(page.locator('#r-total')).toHaveText('3');
+  await expect(page.locator('#r-kinds')).toContainText('Bezerros'); await sh('Está certo');
+  await expect(page.locator('#r-ok')).toHaveText('A IA aprendeu com os 3', { timeout: 20000 });
+  const m = await page.evaluate(() => Store.memory()); expect(m.lots).toEqual([{ id: 'c1', mode: 'file', want: 2, counts: [3, 3, 3, 3, 3] }]); expect(m.samples.map(s => s.a)).toEqual(['dois', 'rep']);
+  // continua depois de fechar; tirar o bezerro volta a 1 naquela foto
+  await page.reload(); await page.locator('#recent button').first().click(); await expect(page.locator('#r-total')).toHaveText('3');
+  await page.getByRole('button', { name: 'Animal 1b' }).click(); await page.click('#a-toggle'); await expect(page.locator('#r-total')).toHaveText('2'); await expect(page.locator('#r-ok')).toHaveText('O certo é 2: ensinar a IA');
+  await page.click('#btn-report-back'); await page.click('#btn-settings'); await expect(page.locator('#sheet')).toContainText('A IA aprendeu com 1 contagem e 2 fotos');
+  await page.click('#ai-forget'); await page.click('#ai-forget'); expect(await page.evaluate(() => Store.memory().lots.length)).toBe(0);
+});

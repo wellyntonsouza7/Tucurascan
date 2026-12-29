@@ -23,7 +23,7 @@ const Report = (() => {
     let y = 868; font(700, 36);
     if (l.expected) { const df = Store.total(l) - l.expected; g.fillStyle = df ? '#c53a17' : '#1b7441'; g.fillText(df ? `Esperado ${l.expected}: ${df < 0 ? 'faltam ' + -df : 'sobram ' + df}` : `Confere com o esperado (${l.expected})`, 60, y); y += 62; g.fillStyle = '#12150f'; }
     const k = kinds(l); font(600, 34); g.fillText([...ALL.map(c => [c[0], c[2].toLowerCase(), c[1].toLowerCase()]), ['adulto', k.vaca || k.touro ? 'adultos sem marcar' : 'adultos', 'adulto'], ['equino', 'cavalos', 'cavalo'], ['ovino', 'ovinos', 'ovino'], ['ave', 'aves', 'ave'], ['outros', 'sem foto', 'sem foto']].filter(x => k[x[0]]).map(x => `${k[x[0]]} ${k[x[0]] > 1 ? x[1] : x[2]}`).join(', '), 60, y); y += 36;
-    const ph = l.animals.filter(a => a.blob && !a.off).slice(0, 12); for (let i = 0; i < ph.length; i++) { try { const im = await createImageBitmap(ph[i].blob); g.drawImage(im, 60 + (i % 6) * 161, y + Math.floor(i / 6) * 161, 155, 155); } catch { } }
+    const ph = l.animals.filter(a => a.blob && !a.off && !a.twin).slice(0, 12); for (let i = 0; i < ph.length; i++) { try { const im = await createImageBitmap(ph[i].blob); g.drawImage(im, 60 + (i % 6) * 161, y + Math.floor(i / 6) * 161, 155, 155); } catch { } }
     g.fillStyle = '#5b6253'; font(600, 28); g.fillText(`${farm ? farm + '. ' : ''}Contado por IA com TucuraScan`, 60, H - 40);
     return new Promise(r => c.toBlob(r, 'image/png'));
   }

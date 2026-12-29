@@ -15,7 +15,10 @@ const Store = (() => {
   // lotes e pastos cadastrados
   const groups = () => { try { return JSON.parse(localStorage.getItem('ts.groups')) || []; } catch { return []; } };
   const setGroups = g => { try { localStorage.setItem('ts.groups', JSON.stringify(g)); } catch { } };
+  // o que a IA aprendeu com as correções (fica mesmo se a contagem for apagada)
+  const memory = () => { try { return { lots: [], samples: [], ...JSON.parse(localStorage.getItem('ts.learn')) }; } catch { return { lots: [], samples: [] }; } };
+  const setMemory = m => { try { m ? localStorage.setItem('ts.learn', JSON.stringify(m)) : localStorage.removeItem('ts.learn'); } catch { } };
   // histórico das versões anteriores
   async function migrate() { try { const old = JSON.parse(localStorage.getItem('tucurascan.history.v1')); if (!old) return; for (const r of old) await save({ id: 'v1-' + r.date, date: r.date, mode: r.mode, durMs: r.durMs || 0, lot: r.note || '', note: '', expected: null, extra: r.total, animals: [], events: r.events || [] }); localStorage.removeItem('tucurascan.history.v1'); } catch { } }
-  return { save, all, del, settings, set, groups, setGroups, migrate, total: l => Math.max(0, l.animals.filter(a => !a.off).length + (l.extra || 0)) };
+  return { save, all, del, settings, set, groups, setGroups, memory, setMemory, migrate, total: l => Math.max(0, l.animals.filter(a => !a.off).length + (l.extra || 0)) };
 })();

@@ -1,17 +1,17 @@
 /* IA em segundo plano: detecta, rastreia, conta e fotografa cada animal, sem travar a tela.
    Modelo: YOLOX-tiny (Apache-2.0), no próprio aparelho. Nada é enviado para fora. */
-importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js');
+importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js', 'learn.js');
 
 const S = 416, STEP_FULL = 25;
 let session, input, counter, prevGray, band, sinceSeen, frames, msAvg = 0, chain = Promise.resolve();
 const net = new OffscreenCanvas(S, S), nx = net.getContext('2d', { willReadFrequently: true });
 const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * S * S);
-let stats, sid = 0, target = 'auto', sawBig = false;
+let stats, sid = 0, target = 'auto', sawBig = false, tuned = {};
 const kind = d => species(d.cls || null);
 /** Que animal entra na conta. No automático valem gado, cavalo, carneiro e aves; cão e gato nunca.
     Ave no meio do gado (garça, por exemplo) não conta no automático. */
-const makeOpts = () => { let big = false; return { accept: t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return k === target; if (k === 'ave') return !big; sawBig = big = true; return true; } }; };
+const makeOpts = () => { let big = false; return { ...tuned, accept: t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return k === target; if (k === 'ave') return !big; sawBig = big = true; return true; } }; };
 let log = [];
 
 function reset() {
@@ -117,15 +117,20 @@ async function frame({ bmp: photo, t }) {
 async function finish() {
   const live = counter.count; let low = counter.count, high = counter.count;
   if (log.length > 5) { const c = consensus(HerdCounter, log, makeOpts, log.length > 3000 ? 9 : 25); counter = c.counter; low = c.low; high = c.high; }
-  const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T);
+  const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T), feats = Learn.features(T, log, kinds);
   const n = Math.max(1, stats.n), wa = Math.max(1, stats.withAnimals);
   postMessage({ type: 'done', sid, count: counter.count, low, high, diag: diag(live), doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
     quality: { lum: stats.lum / n, move: stats.move / n, crowd: stats.crowd / wa, tiny: stats.tiny / wa, frames: stats.n },
-    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: bestPic(t), species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat })) });
+    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: bestPic(t), species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat, f: feats[i] })) });
+}
+/** Refaz uma contagem confirmada em cada nível de rigor, para saber qual teria acertado. */
+function learn({ frames: raw, id }) {
+  const L = Learn.unpack(raw), counts = Learn.KEYS.map(k => { tuned = Learn.LEVELS[k]; return consensus(HerdCounter, L, makeOpts, 9).count; }); tuned = {};
+  postMessage({ type: 'learned', id, counts });
 }
 
 onmessage = e => {
   const m = e.data;
-  chain = chain.then(() => { if (m.sid) sid = m.sid; if (m.target) target = m.target; return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : null; })
+  chain = chain.then(() => { if (m.sid) sid = m.sid; if (m.target) target = m.target; if (m.type === 'reset') tuned = Learn.LEVELS[m.level] || {}; return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : m.type === 'learn' ? learn(m) : null; })
     .catch(err => postMessage({ type: 'error', sid: m.sid, stage: m.type, message: String(err?.message || err) }));
 };

@@ -125,7 +125,7 @@ input{border:1.5px solid var(--line);background:var(--card);border-radius:12px;p
 @media (min-width:700px){.tag-num{font-size:220px}}
 @media (orientation:landscape) and (max-height:520px){#view-scan.active{grid-template-rows:none;grid-template-columns:1fr 200px}.deck{padding:20px 16px;display:flex;flex-direction:column;justify-content:center}.deck-row{flex-direction:column}.deck-info{flex:none;text-align:center}.hud-top{right:200px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media print{.brush,.saved,.nav,.cta,.link,.ib,.toast,.tag-step button,#r-share-top{display:none!important}body{background:#fff}.view{padding:0;max-width:none}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}.album{grid-template-columns:repeat(8,1fr)}.album button,.tag{break-inside:avoid}.tag-num{font-size:120px}}
+@media print{.teach,.brush,.saved,.nav,.cta,.link,.ib,.toast,.tag-step button,#r-share-top{display:none!important}body{background:#fff}.view{padding:0;max-width:none}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}.album{grid-template-columns:repeat(8,1fr)}.album button,.tag{break-inside:avoid}.tag-num{font-size:120px}}
 @media (max-height:700px){#view-home .tag{padding-top:44px}#view-home .tag-num{font-size:120px;margin:12px 0}}
 
 .farm{color:var(--mute);font-weight:600;font-size:15px;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -155,3 +155,5 @@ body.welcome{background:var(--ink)}
 .danger-t{color:var(--bad)}.diag{display:block;margin:24px auto 0}
 .lots .sel{background:#ffc40040;box-shadow:-18px 0 0 #ffc40040,18px 0 0 #ffc40040}.lots .sel .ph{outline:3px solid var(--ink)}
 .h-bar{position:fixed;inset:auto 0 calc(var(--b) + 98px);max-width:560px;margin:auto;padding:0 18px;display:grid;grid-template-columns:1fr 1fr;gap:8px;z-index:6}.h-bar .btn{min-height:54px;font-size:16px;box-shadow:inset 0 0 0 1.5px var(--ink)}.h-bar .del{background:var(--bad);color:#fff;box-shadow:none}.h-bar .del:disabled{background:var(--line);color:var(--mute)}
+
+.teach{margin:0;padding:18px 0;border-bottom:1.5px solid var(--line);display:grid;gap:10px}.teach p{margin:0 0 4px}.teach .btn{width:100%}.teach[hidden],.teach [hidden]{display:none}.btn:disabled{opacity:.5}
