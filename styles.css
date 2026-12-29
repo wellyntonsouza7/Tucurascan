@@ -99,7 +99,8 @@ input{border:1.5px solid var(--line);background:var(--card);border-radius:12px;p
 .kinds{margin-top:12px}.album .ai{background:var(--ink);color:#fff}
 .kinds .k{display:grid;grid-template-columns:138px 1fr 40px;align-items:center;gap:12px;padding:6px 0;font-weight:600}
 .kinds .bar{height:14px;border-radius:4px;background:var(--ink)}.kinds .n{text-align:right;font-weight:750;font-variant-numeric:tabular-nums}
-.brush{position:sticky;top:0;z-index:3;background:var(--paper);padding:calc(var(--t)*.6 + 8px) 0 2px}.brush .seg{margin:8px 0}.brush .seg button{font-size:15px}.brush .link{margin-bottom:6px}
+.brush{position:sticky;top:0;z-index:3;background:var(--paper);padding:calc(var(--t)*.6 + 8px) 0 2px}.brush .seg{margin:8px 0}.brush .seg button{font-size:15px}.brush .btn{width:100%;min-height:48px;font-size:16px;margin-bottom:4px}.range{padding:16px 0 0;font-weight:650}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.pair .btn{font-size:16px;padding:0 8px}
+.brush .link{margin-bottom:6px}
 .album{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:4px}
 .album button{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--line)}
 .album img{width:100%;height:100%;object-fit:cover;display:block}
@@ -113,7 +114,7 @@ input{border:1.5px solid var(--line);background:var(--card);border-radius:12px;p
 .sheet::backdrop{background:#0a0c08a6}.sheet[open]{animation:up .28s cubic-bezier(.2,.9,.3,1)}
 @keyframes up{from{transform:translateY(40%);opacity:.4}}
 #sheet-body{padding:24px 20px calc(var(--b) + 24px)}#sheet-body h2{margin:0 0 14px;font-size:26px}
-#sheet-body .big-ph{width:100%;aspect-ratio:1.25;object-fit:cover;border-radius:16px;background:var(--line)}
+#sheet-body .big-ph{width:100%;aspect-ratio:1;max-height:46dvh;object-fit:contain;border-radius:16px;background:var(--line)}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:6px 0 16px}.seg button{min-height:48px;border-radius:10px;box-shadow:inset 0 0 0 1.5px var(--line);font-weight:650}.seg .on{background:var(--ink);color:#fff;box-shadow:none}
 .steps{padding:0;margin:0 0 20px;list-style:none}.steps li{padding:14px 0;border-top:1.5px solid var(--line)}.steps b{display:block;font-size:18px}.steps span{color:var(--mute)}
 .row{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;border-top:1.5px solid var(--line);font-weight:650}.row input[type=text]{height:46px;max-width:58%;font-weight:500}

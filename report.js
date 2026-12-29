@@ -1,7 +1,7 @@
 /* Saídas do relatório: imagem para WhatsApp e planilha CSV. */
 const Report = (() => {
   // categorias por espécie: [chave, singular, plural]; a primeira é a usada em "marcar o resto"
-  const CATS = { bovino: [['vaca', 'Vaca', 'Vacas'], ['touro', 'Touro', 'Touros'], ['bezerro', 'Bezerro', 'Bezerros']], ave: [['galinha', 'Galinha', 'Galinhas'], ['galo', 'Galo', 'Galos'], ['pinto', 'Pinto', 'Pintos']], equino: [['cavalo', 'Cavalo', 'Cavalos'], ['egua', 'Égua', 'Éguas'], ['potro', 'Potro', 'Potros']], ovino: [['ovelha', 'Ovelha', 'Ovelhas'], ['carneiro', 'Carneiro', 'Carneiros'], ['cordeiro', 'Cordeiro', 'Cordeiros']] };
+  const CATS = { bovino: [['vaca', 'Vaca', 'Vacas'], ['boi', 'Boi', 'Bois'], ['touro', 'Touro', 'Touros'], ['bezerro', 'Bezerro', 'Bezerros']], ave: [['galinha', 'Galinha', 'Galinhas'], ['galo', 'Galo', 'Galos'], ['pinto', 'Pinto', 'Pintos']], equino: [['cavalo', 'Cavalo', 'Cavalos'], ['egua', 'Égua', 'Éguas'], ['potro', 'Potro', 'Potros']], ovino: [['ovelha', 'Ovelha', 'Ovelhas'], ['carneiro', 'Carneiro', 'Carneiros'], ['cordeiro', 'Cordeiro', 'Cordeiros']] };
   const SPECIES = { bovino: 'Gado', equino: 'Cavalos', ovino: 'Carneiros e ovelhas', ave: 'Aves' };
   const ALL = Object.values(CATS).flat(), catName = k => ALL.find(c => c[0] === k)?.[1] || '';
   const main = l => { const c = {}; for (const a of l.animals) if (!a.off) c[a.species] = (c[a.species] || 0) + 1; return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || (SPECIES[l.target] ? l.target : 'bovino'); };

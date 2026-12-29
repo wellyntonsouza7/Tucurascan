@@ -27,7 +27,7 @@
     return { dx: (bx + sub(cost(bx - 1, by), c0, cost(bx + 1, by))) / w, dy: (by + sub(cost(bx, by - 1), c0, cost(bx, by + 1))) / w };
   }
 
-  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.24, crowd: 0.4, flat: 2.2 };
+  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.6, flat: 2.2 };
 
   class HerdCounter {
     constructor(o = {}) { this.o = { ...DEFAULTS, ...o }; this.reset(); }
@@ -88,7 +88,7 @@
       const dt = now - t.last;
       if (dt > 0 && dt < 1500) { const a = 0.35, k = v => Math.max(-6e-4, Math.min(6e-4, v)); t.vx = k(t.vx * (1 - a) + (d.x + d.w / 2 - t.box.x - t.box.w / 2) / dt * a); t.vy = k(t.vy * (1 - a) + (d.y + d.h / 2 - t.box.y - t.box.h / 2) / dt * a); }
       else if (dt >= 1500) t.vx = t.vy = 0;
-      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; t.score = Math.max(t.score, d.score); t.src = d.src;
+      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; t.score = Math.max(t.score, d.score); t.src = d.src; if (this.o.keep) (t.dets ||= []).push(d.src.o || d.src);
       if (d.rgb) t.rgb = t.rgb ? t.rgb.map((v, i) => v * 0.85 + d.rgb[i] * 0.15) : d.rgb.slice();
       // amostra de porte: pé e altura na imagem, só com o corpo inteiro visível
       if (!d.cut && !d.hid && d.w / d.h < 2 && d.w / d.h > 0.6 && t.samples.length < 12) t.samples.push([d.y + d.h, d.h]);   // primeiros instantes = antes de entrar no bolo; coordenada compensada da câmera

@@ -89,7 +89,7 @@
   /* envia o quadro atual para a IA (reduzido: lado menor até 720) */
   async function sendFrame(t) {
     const me = run, W = video.videoWidth, H = video.videoHeight; if (!W || AI.busy) return; AI.busy = true;
-    try { const k = Math.min(1, 720 / Math.min(W, H)), w = Math.round(W * k), h = Math.round(H * k); if (grab.width !== w || grab.height !== h) { grab.width = w; grab.height = h; } gx.drawImage(video, 0, 0, w, h); const bmp = await createImageBitmap(grab); if (run !== me) { bmp.close(); AI.busy = false; return; } AI.send({ type: 'frame', bmp, t, sid: me.sid }, [bmp]); }
+    try { const k = Math.min(1, 1080 / Math.min(W, H)), w = Math.round(W * k), h = Math.round(H * k); if (grab.width !== w || grab.height !== h) { grab.width = w; grab.height = h; } gx.drawImage(video, 0, 0, w, h); const bmp = await createImageBitmap(grab); if (run !== me) { bmp.close(); AI.busy = false; return; } AI.send({ type: 'frame', bmp, t, sid: me.sid }, [bmp]); }
     catch (e) { AI.busy = false; console.warn(e); }
   }
   AI.onresult = m => {
@@ -162,7 +162,7 @@
   }
   function finish() { if (!run || run.finishing) return; run.finishing = true; run.on = false; run.dur = run.mode === 'file' ? video.currentTime * 1000 : performance.now() - run.t0; stopRec(run); video.pause(); hint('Fechando a conta'); AI.send({ type: 'finish', sid: run.sid }); }
   AI.ondone = async m => {
-    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, lot: '', note: '', expected: null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), doubtful: m.doubtful, peak: m.peak, quality: m.quality };
+    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, lot: '', note: '', expected: null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), low: m.low, high: m.high, doubtful: m.doubtful, peak: m.peak, quality: m.quality };
     if (r.recDone) { const c = await Promise.race([r.recDone, new Promise(k => setTimeout(k, 4000))]); if (run !== r) return; if (c) clip = { ...c, id: lot.id }; }
     stopMedia(); openReport(lot); try { await Store.save(lot); navigator.storage?.persist?.(); } catch { toast('Sem espaço para guardar no aparelho'); }
   };
@@ -187,20 +187,27 @@
   let brush = null;
   function paintBrush() { const s = seg([[null, 'Ver foto'], ...Report.CATS[Report.main(lot)]], brush, v => { brush = v; }); s.id = 'r-seg'; $('r-seg').replaceWith(s); }
   $('r-rest').onclick = () => { for (const a of lot.animals) if (unmarked(a)) a.cat = restCat()[0]; paintReport(); save(); };
+  /* triagem: a IA não enxerga o úbere com segurança; quem decide é a pessoa, olhando a foto grande */
+  $('r-sort').onclick = () => {
+    const Q = lot.animals.filter(a => !a.off && a.species === 'bovino' && !a.cat); let i = 0;
+    const next = () => { const a = Q[i]; if (!a) { closeSheet(); toast('Todos separados'); return; }
+      sheet('Tem úbere?', b => { b.append(el('p', 'muted', `Animal ${a.n}, falta${Q.length - i > 1 ? 'm' : ''} ${Q.length - i}`)); if (a.blob) { const m = el('img', 'big-ph'); m.src = url(a.blob); m.alt = 'Foto do animal ' + a.n; b.append(m); } else b.append(el('p', 'muted', 'Sem foto deste animal.'));
+        const g = el('div', 'pair'), bt = (t, c, main) => { const x = el('button', 'btn' + (main ? ' primary' : ''), t); x.onclick = () => { if (c) { a.cat = c; paintReport(); save(); } i++; next(); }; g.append(x); };
+        bt('Tem: vaca', 'vaca', 1); bt('Não tem: boi', 'boi', 1); bt('É bezerro' + (a.size === 'bezerro' ? ' (IA acha)' : ''), 'bezerro'); bt('Não dá para ver', null); b.append(g); }); }; next(); };
   const restCat = () => Report.CATS[Report.main(lot)][0], unmarked = a => !a.off && a.species === Report.main(lot) && !a.cat && !(a.species === 'bovino' && a.size === 'bezerro');
   let saveT; const save = () => { clearTimeout(saveT); const l = lot; saveT = setTimeout(() => Store.save(l).catch(() => { }), 250); };
   function openReport(l) {
     lot = l; urls.forEach(URL.revokeObjectURL); urls = []; $('r-date').textContent = Report.fmtDate(l.date); $('r-dur').textContent = l.durMs ? (l.mode === 'live' ? 'ao vivo, ' : 'vídeo, ') + Report.fmtDur(l.durMs) : ''; $('r-lot').value = l.lot; $('r-note').value = l.note; $('r-expected').value = l.expected ?? '';
     const A = $('r-album'); A.replaceChildren(); l.animals.forEach(a => { const b = el('button'); if (a.blob) { const i = el('img'); i.src = url(a.blob); i.alt = ''; b.append(i); } b.append(el('em', '', a.n)); b.setAttribute('aria-label', 'Animal ' + a.n); b._a = a; b.onclick = () => { if (!brush) return animalSheet(a); a.species = Report.main(lot); a.cat = a.cat === brush ? null : brush; navigator.vibrate?.(10); paintReport(); save(); }; A.append(b); });
-    paintClip(); brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
+    paintClip(); $('r-range').hidden = !(l.high > l.low); $('r-range').textContent = `A IA refez a conta várias vezes: ficou entre ${l.low} e ${l.high}.`; brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
   }
   function paintReport() {
     const l = lot, t = Store.total(l), on = l.animals.filter(a => !a.off).length; $('r-total').textContent = t; $('r-total').classList.toggle('n4', t > 999); $('r-adj').textContent = l.extra ? `${on} pela IA, ${l.extra > 0 ? '+' : '−'}${Math.abs(l.extra)} na mão` : Report.unit(l);
     $('r-album-n').textContent = l.animals.length ? `${on} de ${l.animals.length}` : 'sem fotos';
     for (const b of $('r-album').children) { b.classList.toggle('off', !!b._a.off); b.querySelector('small')?.remove(); const a = b._a, sug = a.species === 'bovino' && a.size === 'bezerro' ? 'bezerro?' : a.species !== Report.main(l) ? { bovino: 'boi?', equino: 'cavalo?', ovino: 'ovino?', ave: 'ave?' }[a.species] : '', tag = a.cat ? Report.catName(a.cat).toLowerCase() : sug; if (tag) b.append(el('small', a.cat ? '' : 'ai', tag)); }
     const o = $('r-diff'), d = t - l.expected; o.className = ''; o.textContent = ''; if (l.expected) { o.className = d ? 'bad' : 'ok'; o.textContent = d < 0 ? `Faltam ${-d}. Confira as fotos e conte de novo se precisar.` : d > 0 ? `Sobram ${d}. Procure animal repetido nas fotos.` : 'Confere com o esperado.'; }
-    const act = l.animals.filter(a => !a.off && a.species === 'bovino'), sug = act.filter(a => !a.cat && a.size === 'bezerro').length, left = l.animals.filter(unmarked).length, noun = { bovino: 'vaca de touro', ave: 'galinha de galo', equino: 'cavalo de égua', ovino: 'ovelha de carneiro' }[Report.main(l)];
-    $('r-rest').hidden = !left; $('r-rest').textContent = `Marcar o resto como ${restCat()[1].toLowerCase()} (${left})`;
+    const act = l.animals.filter(a => !a.off && a.species === 'bovino'), sug = act.filter(a => !a.cat && a.size === 'bezerro').length, left = l.animals.filter(unmarked).length, noun = { bovino: 'vaca de boi', ave: 'galinha de galo', equino: 'cavalo de égua', ovino: 'ovelha de carneiro' }[Report.main(l)];
+    $('r-sort').hidden = !act.some(a => !a.cat); $('r-rest').hidden = !left; $('r-rest').textContent = `Marcar o resto como ${restCat()[1].toLowerCase()} (${left})`;
     $('r-kinds-note').textContent = sug ? `A IA sugeriu ${sug} ${sug > 1 ? 'bezerros' : 'bezerro'} pelo tamanho. Pode ter mais: confira nas fotos.` : left ? `A IA não separa ${noun}. Marque nas fotos abaixo.` : 'Marcado nas fotos.';
     const K = $('r-kinds'), k = Report.kinds(l), mx = Math.max(1, ...Object.values(k)); K.replaceChildren(); for (const n of Object.keys(Report.NAMES)) if (k[n]) { const r = el('div', 'k'), b = el('div', 'bar'); b.style.width = Math.max(2, k[n] / mx * 100) + '%'; if (n === 'clara') b.style.background = '#a9b19c'; if (n === 'vermelha') b.style.background = '#9a4a22'; r.append(el('span', '', Report.NAMES[n]), b, el('span', 'n', k[n])); K.append(r); }
   }

@@ -8,7 +8,7 @@ PWA gratuito que conta gado por vídeo, ao vivo ou enviado. Tudo roda no própri
 - Esperado x contado, qualidade da filmagem, imagem para WhatsApp, planilha CSV, PDF e histórico.
 
 ## Arquivos
-`ai-worker.js` (IA em segundo plano), `decode.js` (saída do modelo), `tracker.js` (rastreio e contagem), `classify.js` (espécie, porte, pelagem), `app.js` (telas), `store.js` (IndexedDB), `report.js` (exportações), `_headers` (Netlify: libera vários núcleos do processador).
+`ai-worker.js` (IA em segundo plano), `decode.js` (saída do modelo), `tracker.js` (rastreio e contagem), `consensus.js` (refaz a conta com variações e usa o total do meio), `classify.js` (espécie, porte, pelagem), `app.js` (telas), `store.js` (IndexedDB), `report.js` (exportações), `_headers` (Netlify: libera vários núcleos do processador).
 
 ## Rodar e testar
 ```bash

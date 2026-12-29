@@ -129,3 +129,12 @@ test('escolher aves muda a contagem e as categorias do relatório', async ({ pag
   await page.locator('#r-seg button', { hasText: 'Galo' }).click(); await page.locator('#r-album button').first().click(); await page.click('#r-rest');
   expect(await page.locator('#r-kinds .k').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()))).toEqual(['Galinhas 2', 'Galos 1']);
 });
+
+test('triagem do úbere separa vaca, boi e bezerro', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => Store.save({ id: 'u1', date: Date.now(), mode: 'file', durMs: 9000, lot: 'U', note: '', expected: null, extra: 0, low: 3, high: 5, events: [], animals: [1, 2, 3, 4].map(n => ({ n, at: n, blob: null, species: 'bovino', size: 'adulto', coat: 'clara' })) }));
+  await page.reload(); await page.locator('#recent button').first().click(); await expect(page.locator('#r-range')).toContainText('entre 3 e 5');
+  await page.click('#r-sort'); for (const t of ['Tem: vaca', 'Não tem: boi', 'É bezerro', 'Não dá para ver']) await page.locator('#sheet button', { hasText: t }).click();
+  await expect(page.locator('#sheet')).toBeHidden();
+  expect(await page.locator('#r-kinds .k').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()))).toEqual(['Vacas 1', 'Bois 1', 'Bezerros 1', 'Gado adulto 1', 'Pelo claro 4']);
+});

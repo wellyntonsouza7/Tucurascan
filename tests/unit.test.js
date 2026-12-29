@@ -43,3 +43,7 @@ test('celular deitado: animal na emenda dos recortes vira um só', () => {
   assert.strictEqual(joinTiles([d(600, 100, 718, 300)], [d(600, 100, 800, 300)], 560, 720).length, 1);   // cortado em um
   assert.strictEqual(joinTiles([d(100, 100, 250, 300)], [d(900, 100, 1100, 300)], 560, 720).length, 2);  // dois animais
 });
+test('consenso: quadros perdidos não mudam o total', () => {
+  const { consensus } = require('../consensus.js'), log = drop => Array.from({ length: 60 }, (_, f) => ({ t: f * 200, shift: { dx: 0, dy: 0 }, aspect: 1, people: [], dets: [0, 1, 2, 3].map(k => ({ x: .05 + k * .24, y: .3 + f * .004, w: .15, h: .12, score: .8 })) })).filter((_, f) => f % 7 !== drop);
+  for (const d of [-1, 0, 3, 5]) { const c = consensus(HerdCounter, log(d)); assert.strictEqual(c.count, 4); assert.strictEqual(c.counter.all.length, 4); }
+});

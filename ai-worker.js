@@ -1,9 +1,9 @@
 /* IA em segundo plano: detecta, rastreia, conta e fotografa cada animal, sem travar a tela.
    Modelo: YOLOX-tiny (Apache-2.0), no próprio aparelho. Nada é enviado para fora. */
-importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js');
+importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js');
 
 const S = 416, STEP_FULL = 25;
-let session, input, counter, prevGray, band, sinceSeen, frames, photos, msAvg = 0, chain = Promise.resolve();
+let session, input, counter, prevGray, band, sinceSeen, frames, msAvg = 0, chain = Promise.resolve();
 const net = new OffscreenCanvas(S, S), nx = net.getContext('2d', { willReadFrequently: true });
 const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * S * S);
@@ -11,10 +11,11 @@ let stats, sid = 0, target = 'auto', sawBig = false;
 const kind = d => species(d.cls || null);
 /** Que animal entra na conta. No automático valem gado, cavalo, carneiro e aves; cão e gato nunca.
     Ave no meio do gado (garça, por exemplo) não conta no automático. */
-const accept = t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return k === target; if (k === 'ave') return !sawBig; sawBig = true; return true; };
+const makeOpts = () => { let big = false; return { accept: t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return k === target; if (k === 'ave') return !big; sawBig = big = true; return true; } }; };
+let log = [];
 
 function reset() {
-  counter = new HerdCounter({ accept }); sawBig = false; prevGray = null; band = null; sinceSeen = 0; frames = 0; photos = new Map();
+  counter = new HerdCounter(makeOpts()); sawBig = false; log = []; prevGray = null; band = null; sinceSeen = 0; frames = 0; 
   stats = { n: 0, lum: 0, move: 0, crowd: 0, tiny: 0, withAnimals: 0 };
 }
 
@@ -69,17 +70,23 @@ function coatRGB(data, sw, sh, d) {
   for (const p of px) if (Math.abs(p[0] - m) <= 60) { n++; s[0] += p[1]; s[1] += p[2]; s[2] += p[3]; }
   return s.map(v => v / n);
 }
-async function snap(bmp, t) {
-  const old = photos.get(t.id), d = t.src, q = d.score * (t.cut ? .5 : 1) * Math.min(1, d.w / d.h);
-  if (old && (old.n >= 4 || q < old.q * 1.12)) return;
+/** Foto do animal, presa à detecção: qualquer rodada do consenso que use esta detecção acha a foto. */
+async function snap(bmp, t, now) {
+  const d = t.src, q = d.score * (t.cut ? .5 : 1) * Math.min(1, d.w / d.h) * Math.sqrt(d.h), p = t.pic;
+  if (p && !(now - p.at > 1200 || q > p.q * 1.15) || p && p.n >= 14) return;
+  t.pic = { at: now, q: Math.max(q, p?.q || 0), n: (p?.n || 0) + 1 };
   const W = bmp.width, H = bmp.height, cx = (d.x + d.w / 2) * W, cy = (d.y + d.h / 2) * H, side = Math.min(W, H, Math.max(d.w * W, d.h * H) * 1.18);
   const x = Math.max(0, Math.min(W - side, cx - side / 2)), y = Math.max(0, Math.min(H - side, cy - side / 2));
-  photos.set(t.id, { q, n: (old?.n || 0) + 1, blob: old?.blob });
-  const c = new OffscreenCanvas(176, 176); c.getContext('2d').drawImage(bmp, x, y, side, side, 0, 0, 176, 176);
-  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: .72 }); photos.get(t.id).blob = blob;
+  const c = new OffscreenCanvas(320, 320), g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, x, y, side, side, 0, 0, 320, 320);
+  d.pic = { q, blob: await c.convertToBlob({ type: 'image/jpeg', quality: .78 }) };
 }
+const bestPic = t => { let b = null; for (const d of t.dets || []) if (d.pic && (!b || d.pic.q > b.q)) b = d.pic; return b?.blob || null; };
 
-async function frame({ bmp, t }) {
+const mid = new OffscreenCanvas(8, 8), mx = mid.getContext('2d');
+async function frame({ bmp: photo, t }) {
+  // a foto sai do quadro grande; a detecção usa sempre lado menor de 720, como foi calibrada
+  let bmp = photo; const k = 720 / Math.min(photo.width, photo.height);
+  if (k < .99) { mid.width = Math.round(photo.width * k); mid.height = Math.round(photo.height * k); mx.drawImage(photo, 0, 0, mid.width, mid.height); bmp = mid; }
   const t0 = performance.now(), W = bmp.width, H = bmp.height, aspect = H / W;
   // movimento da câmera + brilho, numa miniatura
   const gw = 72, gh = Math.max(24, Math.round(72 * aspect)); small.width = gw; small.height = gh; sx.drawImage(bmp, 0, 0, gw, gh);
@@ -91,23 +98,26 @@ async function frame({ bmp, t }) {
   const dets = animals.map(norm).filter(d => target === 'ave' ? kind(d) === 'ave' : target === 'auto' ? !(sawBig && kind(d) === 'ave') : kind(d) !== 'ave'), ppl = people.map(norm);
   const sw = 360, sh = Math.round(360 * aspect); small.width = sw; small.height = sh; sx.drawImage(bmp, 0, 0, sw, sh);
   const sd = sx.getImageData(0, 0, sw, sh).data; for (const d of dets) if (d.score >= .15) d.rgb = coatRGB(sd, sw, sh, d);
+  log.push({ t, dets, people: ppl, shift, aspect });
   const added = counter.update(dets, t, shift, aspect, ppl); frames++;
-  const vis = counter.visible; await Promise.all(vis.filter(v => v.counted).map(v => snap(bmp, v)));
+  const vis = counter.visible; await Promise.all(vis.filter(v => v.hits > 1).map(v => snap(photo, v, t)));
   // sinais de qualidade da filmagem
   const strong = dets.filter(d => d.score > .4); stats.n++; stats.lum += lum / gray.length; stats.move += Math.hypot(shift.dx, shift.dy);
   if (strong.length) { stats.withAnimals++; let ov = 0; for (const a of strong) if (strong.some(b => b !== a && iou(a, b) > .12)) ov++; stats.crowd += ov / strong.length; stats.tiny += strong.filter(a => Math.max(a.w * W, a.h * H) < Math.min(W, H) * .07).length / strong.length; }
-  bmp.close(); const ms = performance.now() - t0; msAvg = msAvg * .9 + ms * .1;
+  photo.close(); const ms = performance.now() - t0; msAvg = msAvg * .9 + ms * .1;
   postMessage({ type: 'result', sid, t, ms, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, inFrame: strong.length,
     added: added.map(a => a.id), people: ppl, lum: lum / gray.length, move: Math.hypot(shift.dx, shift.dy),
     tracks: vis.map(v => ({ key: v.tmp, id: v.id, counted: v.counted, x: v.src.x, y: v.src.y, w: v.src.w, h: v.src.h, vx: v.vx, vy: v.vy / aspect })) });
 }
 
 async function finish() {
+  let low = counter.count, high = counter.count;
+  if (log.length > 5) { const c = consensus(HerdCounter, log, makeOpts, log.length > 3000 ? 9 : 25); counter = c.counter; low = c.low; high = c.high; }
   const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T);
   const n = Math.max(1, stats.n), wa = Math.max(1, stats.withAnimals);
-  postMessage({ type: 'done', sid, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
+  postMessage({ type: 'done', sid, count: counter.count, low, high, doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
     quality: { lum: stats.lum / n, move: stats.move / n, crowd: stats.crowd / wa, tiny: stats.tiny / wa, frames: stats.n },
-    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: photos.get(t.id)?.blob || null, species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat })) });
+    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: bestPic(t), species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat })) });
 }
 
 onmessage = e => {
