@@ -136,7 +136,7 @@ test('escolher aves muda a contagem e as categorias do relatório', async ({ pag
 test('triagem do úbere separa vaca, boi e bezerro', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => Store.save({ id: 'u1', date: Date.now(), mode: 'file', durMs: 9000, lot: 'U', note: '', expected: null, extra: 0, low: 3, high: 5, events: [], animals: [1, 2, 3, 4].map(n => ({ n, at: n, blob: null, species: 'bovino', size: 'adulto', coat: 'clara' })) }));
-  await page.reload(); await page.locator('#recent button').first().click(); await expect(page.locator('#r-range')).toContainText('entre 3 e 5');
+  await page.reload(); await page.locator('#recent button').first().click(); await expect(page.locator('#r-range')).toContainText('de 3 a 5');
   await page.click('#r-sort'); for (const t of ['Tem: vaca', 'Não tem: boi', 'É bezerro', 'Não dá para ver']) await page.locator('#sheet button', { hasText: t }).click();
   await expect(page.locator('#sheet')).toBeHidden();
   expect(await page.locator('#r-kinds .k').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()))).toEqual(['Vacas 1', 'Bois 1', 'Bezerros 1', 'Gado adulto 1', 'Pelo claro 4']);
@@ -214,4 +214,13 @@ test('foto mostra o número de cada animal e esconde o de quem saiu da conta', a
   await page.reload(); await page.locator('#recent button').first().click(); const open = n => page.getByRole('button', { name: 'Animal ' + n, exact: true }).click();
   await open(1); await expect(page.locator('.big-ph b')).toHaveText(['1', '2']); await page.click('#sheet-x');
   await open(2); await page.click('#a-toggle'); await open(1); await expect(page.locator('.big-ph b')).toHaveCount(0);
+});
+
+test('mesmo vídeo, mesmo número: relatório igual à tela e segunda contagem idêntica', async ({ page }, info) => {
+  await page.goto('/'); await expect(page.locator('#btn-plus')).toHaveCount(0); const R = [];
+  for (let i = 0; i < 2; i++) {
+    await page.setInputFiles('#file-input', videoFile(info)); await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 40_000 });
+    R.push(await page.evaluate(async () => { const l = (await Store.all())[0], g = JSON.parse(l.diag); return { total: Store.total(l), tela: g.live, quadros: JSON.stringify(g.frames) }; })); await page.click('#btn-report-back'); await page.waitForTimeout(400);
+  }
+  expect(R[0].total).toBe(R[0].tela); expect(R[1]).toEqual(R[0]);
 });

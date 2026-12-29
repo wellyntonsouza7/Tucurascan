@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '17';
+  const VERSION = '18';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -99,7 +99,7 @@
     for (const id of m.added) run.fresh.set(id, now);   // cada número pertence a um só animal: quem some e reaparece leva ✓, para o número não ir parar em outro
     run.tracks = T; run.people = m.people; run.count = m.count;
     if (m.added.length) { setCount(run.count + run.extra); const c = $('count').parentNode; c.classList.remove('hit'); void c.offsetWidth; c.classList.add('hit'); tick(); if (run.mode === 'file' && video.duration) for (const _ of m.added) { const i = el('i'); i.style.left = m.t / 10 / video.duration + '%'; $('scrub-ticks').append(i); } }
-    $('info').textContent = m.tracks.some(k => k.back) ? `${m.inFrame} na tela, ✓ já contado` : `${m.inFrame} na tela agora`;
+    $('info').textContent = m.tracks.some(k => k.counted) ? `${m.inFrame} na tela, ✓ já contado` : `${m.inFrame} na tela agora`;
     // orientação ao vivo
     run.calm = (run.calm || 0) * .8 + m.move * .2;
     if (run.mode === 'live') m.lum < 45 ? hint('Está escuro. Chegue mais luz ou ligue a lanterna.', true) : run.calm > .035 ? hint('Câmera mexendo demais. Segure firme.', true) : m.inFrame > 14 ? hint('Muito amontoado. Deixe passar aos poucos.', true) : m.inFrame === 0 ? hint('Procurando animais') : hint('Contando');
@@ -107,10 +107,14 @@
   };
   AI.onerror = m => { console.warn(m); if (!run) return; if (m.stage === 'finish') return showError('A IA falhou ao fechar a contagem. Tente de novo.'); run.fails = (run.fails || 0) + 1; if (run.fails > 5) showError('A IA parou de responder neste aparelho. Feche outros aplicativos e tente de novo.'); else if (run.mode === 'file') pump(); };
 
-  /* ---------- vídeo enviado: toca e analisa junto; pausa só se a IA ficar para trás ---------- */
+  /* ---------- vídeo enviado: para sempre nos mesmos instantes (0,2 em 0,2 s), então o mesmo vídeo dá o mesmo número.
+     Se o aparelho não conseguir pular para um instante, toca o vídeo e analisa junto. ---------- */
   function startFile() {
-    run.on = true; AI.send({ type: 'reset', sid: run.sid, target: S().target, level: Learn.level(Store.memory().lots, run.mode) }); AI.busy = false; run.next = 0; hint('Contando');
-    run.rate = Math.max(.5, Math.min(3, (STEP * 1000) / Math.max(40, AI.ms * 1.25))); video.currentTime = 0; video.playbackRate = run.rate; run.wall = performance.now();
+    run.on = true; AI.send({ type: 'reset', sid: run.sid, target: S().target, level: Learn.level(Store.memory().lots, run.mode), live: run.mode === 'live' }); AI.busy = false; run.next = 0; hint('Contando');
+    run.wall = performance.now(); run.seen = run.wall; seekMode();
+  }
+  function playMode() {
+    run.rate = Math.max(.5, Math.min(3, (STEP * 1000) / Math.max(40, AI.ms * 1.25))); video.playbackRate = run.rate;
     video.onended = () => { if (run) { run.ended = true; pump(); } };
     play(); watch(); run.seen = performance.now(); checkStall(run);
   }
@@ -131,14 +135,17 @@
     if (run.held) { run.held = false; onVideoFrame(); video.playbackRate = run.rate; play(); } else if (run.rate < 3 && AI.ms < STEP * 700 / run.rate) { run.rate = Math.min(3, run.rate * 1.02); video.playbackRate = run.rate; }
     const left = Math.max(0, Math.round((video.duration - video.currentTime) * (performance.now() - run.wall) / 1000 / Math.max(.5, video.currentTime))); if (video.currentTime > 2) hint(left > 1 ? `Contando, faltam ${left} s` : 'Fechando a conta');
   }
-  // plano B (modo de pouca energia do iPhone não deixa o vídeo tocar): avança quadro a quadro
-  // vigia: 5 s sem analisar nenhum quadro (com a tela aberta) = segue por este modo
+  // vigia do modo tocando: 5 s sem analisar nenhum quadro (com a tela aberta) = volta a avançar quadro a quadro
   function checkStall(me) { if (run !== me || !me.on || me.seek) return; const n = performance.now(); if (document.hidden || AI.busy) me.seen = n; else if (n - me.seen > 5000) return seekMode(); setTimeout(checkStall, 1000, me); }
   async function seekMode() {
-    if (!run || run.seek) return; const me = run; me.seek = true; video.pause();
-    for (let t = me.next; t < video.duration && run === me && !me.finishing; t += STEP) {
-      await new Promise(r => { let d = 0; const f = () => { if (!d) { d = 1; r(); } }; video.addEventListener('seeked', () => setTimeout(f, 60), { once: true }); setTimeout(f, 3000); video.currentTime = t; });
-      while (AI.busy && run === me) await new Promise(r => setTimeout(r, 15)); if (run !== me) return; $('scrub-bar').style.transform = `scaleX(${t / video.duration})`; await sendFrame(t * 1000); hint(`Contando ${Math.round(t / video.duration * 100)}%`);
+    if (!run || run.seek) return; const me = run; me.seek = true; video.pause(); let miss = 0;
+    // + 0,01 s: longe da divisa entre dois quadros, para cair sempre no mesmo
+    for (let t = me.next; t < video.duration - .02 && run === me && !me.finishing; t += STEP) {
+      const ok = await new Promise(r => { let d = 0; const f = v => { if (!d) { d = 1; video.removeEventListener('seeked', on); r(v); } }, on = () => { video.requestVideoFrameCallback?.(() => f(true)); setTimeout(f, 90, true); }; video.addEventListener('seeked', on); setTimeout(f, 3000, false); video.currentTime = t + .01; });
+      while (AI.busy && run === me) await new Promise(r => setTimeout(r, 5)); if (run !== me) return; me.next = t;
+      if (!ok && ++miss > 2 && !me.played) { me.played = true; me.seek = false; return playMode(); } if (ok) miss = 0;
+      $('scrub-bar').style.transform = `scaleX(${t / video.duration})`; await sendFrame(t * 1000);
+      const left = Math.round((video.duration - t) * (performance.now() - me.wall) / 1000 / Math.max(.5, t)); hint(t < 2 ? 'Contando' : left > 1 ? `Contando, faltam ${left} s` : 'Fechando a conta');
     }
     while (AI.busy && run === me) await new Promise(r => setTimeout(r, 15)); if (run === me) finish();
   }
@@ -160,7 +167,7 @@
 
   /* ---------- ao vivo ---------- */
   async function startLive() {
-    run.on = true; run.t0 = performance.now(); AI.send({ type: 'reset', sid: run.sid, target: S().target, level: Learn.level(Store.memory().lots, run.mode) }); AI.busy = false; $('btn-start').classList.add('running'); $('btn-start').setAttribute('aria-label', 'Terminar contagem'); const me = run; startRec(me); let last = -1e9;
+    run.on = true; run.t0 = performance.now(); AI.send({ type: 'reset', sid: run.sid, target: S().target, level: Learn.level(Store.memory().lots, run.mode), live: run.mode === 'live' }); AI.busy = false; $('btn-start').classList.add('running'); $('btn-start').setAttribute('aria-label', 'Terminar contagem'); const me = run; startRec(me); let last = -1e9;
     (function loop() { if (run !== me || !me.on) return; const n = performance.now(); if (!AI.busy && n - last >= STEP * 1000 - 8 && video.readyState >= 2) { last = n; sendFrame(n - me.t0); } requestAnimationFrame(loop); })();
   }
   function finish() { if (!run || run.finishing) return; run.finishing = true; run.on = false; run.info = [video.videoWidth, video.videoHeight, video.duration]; run.dur = run.mode === 'file' ? video.currentTime * 1000 : performance.now() - run.t0; stopRec(run); video.pause(); hint('Fechando a conta'); AI.send({ type: 'finish', sid: run.sid }); }
@@ -177,10 +184,10 @@
     if (!run) return; requestAnimationFrame(draw); const W = canvas.clientWidth, H = canvas.clientHeight, vw = video.videoWidth || 9, vh = video.videoHeight || 16, s = Math.min(W / vw, H / vh), w = vw * s, h = vh * s, ox = (W - w) / 2, oy = (H - h) / 2, now = performance.now(); ctx.clearRect(0, 0, W, H);
     for (const k of run.tracks.values()) {
       const e = .28; k.sx += (k.x - k.sx) * e; k.sy += (k.y - k.sy) * e; k.sw += (k.w - k.sw) * e; k.sh += (k.h - k.sh) * e; const x = ox + k.sx * w, y = oy + k.sy * h, bw = k.sw * w, bh = k.sh * h, c = Math.min(14, bw * .25, bh * .25);
-      ctx.lineWidth = 2.5; ctx.strokeStyle = k.counted ? '#ffc400' : '#ffffffb0'; ctx.beginPath();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = !k.counted ? '#ffffffb0' : now - (run.fresh.get(k.id) ?? -1e9) < 1200 ? '#ffc400' : '#2fc065'; ctx.beginPath();
       for (const [a, b, i, j] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) { ctx.moveTo(a + i * c, b); ctx.lineTo(a, b); ctx.lineTo(a, b + j * c); } ctx.stroke();
-      if (!k.counted) continue; const age = now - (run.fresh.get(k.id) ?? -1e9), pop = 1 + Math.max(0, 1 - age / 260) * .7, t = k.back ? '✓' : String(k.id); ctx.save(); ctx.translate(x + bw / 2, y + 2); ctx.scale(pop, pop); ctx.font = '800 14px Archivo,sans-serif'; const tw = Math.max(22, ctx.measureText(t).width + 10);
-      ctx.fillStyle = '#ffc400'; ctx.beginPath(); ctx.arc(0, -21, 5, Math.PI, 0); ctx.rect(-5, -21, 10, 5); ctx.rect(-tw / 2, -17, tw, 18); ctx.fill(); ctx.fillStyle = '#12150f'; ctx.beginPath(); ctx.arc(0, -20.5, 1.8, 0, 7); ctx.fill(); ctx.textAlign = 'center'; ctx.fillText(t, 0, -3); ctx.restore();
+      if (!k.counted) continue; const age = now - (run.fresh.get(k.id) ?? -1e9), pop = 1 + Math.max(0, 1 - age / 260) * .7, hot = age < 1200, t = k.back ? '✓' : hot ? String(k.id) : k.id + ' ✓', bg = hot && !k.back ? '#ffc400' : '#1f9d4d'; ctx.save(); ctx.translate(x + bw / 2, y + 2); ctx.scale(pop, pop); ctx.font = '800 14px Archivo,sans-serif'; const tw = Math.max(22, ctx.measureText(t).width + 10);
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0, -21, 5, Math.PI, 0); ctx.rect(-5, -21, 10, 5); ctx.rect(-tw / 2, -17, tw, 18); ctx.fill(); ctx.fillStyle = '#12150f'; ctx.beginPath(); ctx.arc(0, -20.5, 1.8, 0, 7); ctx.fill(); ctx.textAlign = 'center'; ctx.fillStyle = hot && !k.back ? '#12150f' : '#fff'; ctx.fillText(t, 0, -3); ctx.restore();
     }
     ctx.font = '600 12px Archivo,sans-serif'; ctx.textAlign = 'left'; for (const p of run.people) { ctx.fillStyle = '#000a'; ctx.fillRect(ox + p.x * w, oy + p.y * h - 18, 106, 17); ctx.fillStyle = '#fff'; ctx.fillText('pessoa, não conta', ox + p.x * w + 5, oy + p.y * h - 5); }
   }
@@ -240,7 +247,7 @@
   let saveT; const save = () => { clearTimeout(saveT); const l = lot; saveT = setTimeout(() => Store.save(l).catch(() => { }), 250); };
   function openReport(l) {
     lot = l; urls.forEach(URL.revokeObjectURL); urls = []; $('r-date').textContent = Report.fmtDate(l.date); $('r-dur').textContent = l.durMs ? (l.mode === 'live' ? 'ao vivo, ' : 'vídeo, ') + Report.fmtDur(l.durMs) : ''; $('r-lot').value = l.lot; $('r-note').value = l.note; $('r-expected').value = l.expected ?? '';
-    paintAlbum(); paintClip(); $('r-diag').hidden = !l.diag; $('r-range').hidden = !(l.high > l.low); $('r-range').textContent = `A IA refez a conta várias vezes: ficou entre ${l.low} e ${l.high}.`; brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
+    paintAlbum(); paintClip(); $('r-diag').hidden = !l.diag; $('r-range').hidden = !(l.high > l.low); $('r-range').textContent = `Margem desta filmagem: de ${l.low} a ${l.high}.`; brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
   }
   function paintAlbum() {
     const A = $('r-album'); A.replaceChildren(); lot.animals.forEach(a => { const b = el('button'); if (a.blob) { const i = el('img'); i.src = url(a.blob); i.alt = ''; b.append(i); } b.append(el('em', '', a.n)); b.setAttribute('aria-label', 'Animal ' + a.n); b._a = a; b.onclick = () => { if (!brush) return animalSheet(a); a.species = Report.main(lot); a.cat = a.cat === brush ? null : brush; navigator.vibrate?.(10); paintReport(); save(); }; A.append(b); });
@@ -352,7 +359,6 @@
   $('file-input').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openScan('file', f); };
   $('btn-back').onclick = () => { if (run) stopRec(run); leaveScan(); };
   $('btn-start').onclick = () => { if (!run) return; run.on ? finish() : run.mode === 'live' && !run.finishing && startLive(); };
-  $('btn-plus').onclick = () => { if (!run) return; run.extra++; setCount(run.count + run.extra); tick(); toast('Somado 1 na mão'); };
   const paintSound = () => $('snd').setAttribute('href', S().sound ? '#i-sound' : '#i-mute'); $('btn-sound').onclick = () => { Store.set({ sound: !S().sound }); paintSound(); }; paintSound();
   document.addEventListener('visibilitychange', () => { if (!run?.on) return; if (!document.hidden) { lockScreen(); if (run.mode === 'file' && !run.held && !run.ended && !run.seek) play(); } });
 

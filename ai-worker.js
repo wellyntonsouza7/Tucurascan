@@ -7,7 +7,7 @@ let session, input, counter, prevGray, band, sinceSeen, frames, msAvg = 0, chain
 const net = new OffscreenCanvas(S, S), nx = net.getContext('2d', { willReadFrequently: true });
 const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * S * S);
-let stats, sid = 0, target = 'auto', sawBig = false, tuned = {};
+let stats, sid = 0, target = 'auto', sawBig = false, tuned = {}, soloMs = 0, twoTiles = true;   // twoTiles: decidido uma vez por contagem, para não mudar de método no meio
 const kind = d => species(d.cls || null);
 /** Que animal entra na conta. No automático valem gado, cavalo, carneiro e aves; cão e gato nunca.
     Ave no meio do gado (garça, por exemplo) não conta no automático. */
@@ -15,7 +15,7 @@ const makeOpts = () => { let big = false; return { ...tuned, accept: t => { cons
 let log = [];
 
 function reset() {
-  counter = new HerdCounter(makeOpts()); sawBig = false; log = []; prevGray = null; band = null; sinceSeen = 0; frames = 0; 
+  counter = new HerdCounter({ ...makeOpts(), keep: true }); sawBig = false; log = []; prevGray = null; band = null; sinceSeen = 0; frames = 0; 
   stats = { n: 0, lum: 0, move: 0, crowd: 0, tiny: 0, withAnimals: 0 };
 }
 
@@ -32,7 +32,7 @@ async function init() {
   const threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
   session = await create(bytes, threads);
   input = session.inputNames[0];
-  await infer(); const t = performance.now(); await infer(); msAvg = performance.now() - t;
+  await infer(); const t = performance.now(); await infer(); soloMs = msAvg = performance.now() - t;
   reset(); postMessage({ type: 'ready', threads, ms: Math.round(msAvg) });
 }
 async function infer() {
@@ -55,7 +55,7 @@ async function detect(bmp) {
     if (band === null || frames % STEP_FULL === 0) { const f = await full(); const c = center(f); if (c !== null) band = c; }
     const y = Math.max(0, Math.min(H - W, Math.round((band ?? H / 2) - W / 2))); raw = await detectTile(bmp, 0, y, W);
     const c = center(raw); if (c !== null) { band = band === null ? c : band * 0.8 + c * 0.2; sinceSeen = 0; } else if (++sinceSeen > 8) { band = null; sinceSeen = 0; }
-  } else if (msAvg < 320) raw = joinTiles(await detectTile(bmp, 0, 0, H), await detectTile(bmp, W - H, 0, H), W - H, H);
+  } else if (twoTiles) raw = joinTiles(await detectTile(bmp, 0, 0, H), await detectTile(bmp, W - H, 0, H), W - H, H);
   else raw = await full();
   return mergeDetections(raw);
 }
@@ -117,7 +117,7 @@ async function frame({ bmp: photo, t }) {
 
 async function finish() {
   const live = counter.count; let low = counter.count, high = counter.count;
-  if (log.length > 5) { const c = consensus(HerdCounter, log, makeOpts, log.length > 3000 ? 9 : 25); counter = c.counter; low = c.low; high = c.high; }
+  if (log.length > 5) { const c = consensus(HerdCounter, log, makeOpts, log.length > 3000 ? 9 : 25); low = Math.min(live, c.low); high = Math.max(live, c.high); }   // o total é o que apareceu na tela; as outras rodadas só dizem a margem
   const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T), where = Learn.whereabouts(T, log), feats = Learn.features(T, log, kinds, where), best = T.map(bestPic);
   const n = Math.max(1, stats.n), wa = Math.max(1, stats.withAnimals);
   postMessage({ type: 'done', sid, count: counter.count, low, high, diag: diag(live), doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
@@ -126,12 +126,12 @@ async function finish() {
 }
 /** Refaz uma contagem confirmada em cada nível de rigor, para saber qual teria acertado. */
 function learn({ frames: raw, id }) {
-  const L = Learn.unpack(raw), counts = Learn.KEYS.map(k => { tuned = Learn.LEVELS[k]; return consensus(HerdCounter, L, makeOpts, 9).count; }); tuned = {};
+  const L = Learn.unpack(raw), counts = Learn.KEYS.map(k => { tuned = Learn.LEVELS[k]; return replay(HerdCounter, L, 0, makeOpts).count; }); tuned = {};
   postMessage({ type: 'learned', id, counts });
 }
 
 onmessage = e => {
   const m = e.data;
-  chain = chain.then(() => { if (m.sid) sid = m.sid; if (m.target) target = m.target; if (m.type === 'reset') tuned = Learn.LEVELS[m.level] || {}; return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : m.type === 'learn' ? learn(m) : null; })
+  chain = chain.then(() => { if (m.sid) sid = m.sid; if (m.target) target = m.target; if (m.type === 'reset') { tuned = Learn.LEVELS[m.level] || {}; twoTiles = !m.live || soloMs < 160; } return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : m.type === 'learn' ? learn(m) : null; })
     .catch(err => postMessage({ type: 'error', sid: m.sid, stage: m.type, message: String(err?.message || err) }));
 };
