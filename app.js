@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '14';
+  const VERSION = '15';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -48,7 +48,7 @@
   const hint = (t, warn) => { $('hint').textContent = t; $('hint').classList.toggle('warn', !!warn); };
 
   function begin(mode) {
-    run = { group: Store.groups().find(g => g.id === S().gid), sid: ++sid, mode, on: false, tracks: new Map(), people: [], extra: 0, count: 0, next: 0, t0: 0, last: null, finishing: false };
+    run = { group: Store.groups().find(g => g.id === S().gid), sid: ++sid, mode, on: false, tracks: new Map(), fresh: new Map(), people: [], extra: 0, count: 0, next: 0, t0: 0, last: null, finishing: false };
     setCount(0); $('info').textContent = mode === 'live' ? 'Aponte para os animais' : 'Preparando'; $('info-main').textContent = { auto: 'animais', bovino: 'cabeças', equino: 'cavalos', ovino: 'ovinos', ave: 'aves' }[S().target]; $('scrub').hidden = mode === 'live'; $('scrub-bar').style.transform = 'scaleX(0)'; $('scrub-ticks').replaceChildren();
     $('btn-start').classList.toggle('running', mode === 'file'); $('btn-start').setAttribute('aria-label', mode === 'live' ? 'Começar a contar' : 'Terminar agora'); $('btn-torch').hidden = true; hint('');
     try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { }
@@ -95,10 +95,11 @@
   }
   AI.onresult = m => {
     if (!run || !run.on && !run.finishing) return; const now = performance.now(), T = new Map();
-    for (const k of m.tracks) { const p = run.tracks.get(k.key); T.set(k.key, { ...k, at: now, dx: p ? p.sx : k.x, dy: p ? p.sy : k.y, dw: p ? p.sw : k.w, dh: p ? p.sh : k.h, sx: p ? p.sx : k.x, sy: p ? p.sy : k.y, sw: p ? p.sw : k.w, sh: p ? p.sh : k.h, born: k.counted ? (p?.counted ? p.born : now) : 0 }); }
+    for (const k of m.tracks) { const p = run.tracks.get(k.key); T.set(k.key, { ...k, at: now, dx: p ? p.sx : k.x, dy: p ? p.sy : k.y, dw: p ? p.sw : k.w, dh: p ? p.sh : k.h, sx: p ? p.sx : k.x, sy: p ? p.sy : k.y, sw: p ? p.sw : k.w, sh: p ? p.sh : k.h }); }
+    for (const id of m.added) run.fresh.set(id, now);   // número só na hora em que conta; quem reaparece leva ✓
     run.tracks = T; run.people = m.people; run.count = m.count;
     if (m.added.length) { setCount(run.count + run.extra); const c = $('count').parentNode; c.classList.remove('hit'); void c.offsetWidth; c.classList.add('hit'); tick(); if (run.mode === 'file' && video.duration) for (const _ of m.added) { const i = el('i'); i.style.left = m.t / 10 / video.duration + '%'; $('scrub-ticks').append(i); } }
-    $('info').textContent = `${m.inFrame} na tela agora`;
+    $('info').textContent = m.tracks.some(k => k.counted) ? `${m.inFrame} na tela, ✓ já contado` : `${m.inFrame} na tela agora`;
     // orientação ao vivo
     run.calm = (run.calm || 0) * .8 + m.move * .2;
     if (run.mode === 'live') m.lum < 45 ? hint('Está escuro. Chegue mais luz ou ligue a lanterna.', true) : run.calm > .035 ? hint('Câmera mexendo demais. Segure firme.', true) : m.inFrame > 14 ? hint('Muito amontoado. Deixe passar aos poucos.', true) : m.inFrame === 0 ? hint('Procurando animais') : hint('Contando');
@@ -178,7 +179,7 @@
       const e = .28; k.sx += (k.x - k.sx) * e; k.sy += (k.y - k.sy) * e; k.sw += (k.w - k.sw) * e; k.sh += (k.h - k.sh) * e; const x = ox + k.sx * w, y = oy + k.sy * h, bw = k.sw * w, bh = k.sh * h, c = Math.min(14, bw * .25, bh * .25);
       ctx.lineWidth = 2.5; ctx.strokeStyle = k.counted ? '#ffc400' : '#ffffffb0'; ctx.beginPath();
       for (const [a, b, i, j] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) { ctx.moveTo(a + i * c, b); ctx.lineTo(a, b); ctx.lineTo(a, b + j * c); } ctx.stroke();
-      if (!k.counted) continue; const pop = 1 + Math.max(0, 1 - (now - k.born) / 260) * .7, t = String(k.id); ctx.save(); ctx.translate(x + bw / 2, y + 2); ctx.scale(pop, pop); ctx.font = '800 14px Archivo,sans-serif'; const tw = Math.max(22, ctx.measureText(t).width + 10);
+      if (!k.counted) continue; const age = now - (run.fresh.get(k.id) ?? -1e9), pop = 1 + Math.max(0, 1 - age / 260) * .7, t = age < 1800 ? String(k.id) : '✓'; ctx.save(); ctx.translate(x + bw / 2, y + 2); ctx.scale(pop, pop); ctx.font = '800 14px Archivo,sans-serif'; const tw = Math.max(22, ctx.measureText(t).width + 10);
       ctx.fillStyle = '#ffc400'; ctx.beginPath(); ctx.arc(0, -21, 5, Math.PI, 0); ctx.rect(-5, -21, 10, 5); ctx.rect(-tw / 2, -17, tw, 18); ctx.fill(); ctx.fillStyle = '#12150f'; ctx.beginPath(); ctx.arc(0, -20.5, 1.8, 0, 7); ctx.fill(); ctx.textAlign = 'center'; ctx.fillText(t, 0, -3); ctx.restore();
     }
     ctx.font = '600 12px Archivo,sans-serif'; ctx.textAlign = 'left'; for (const p of run.people) { ctx.fillStyle = '#000a'; ctx.fillRect(ox + p.x * w, oy + p.y * h - 18, 106, 17); ctx.fillStyle = '#fff'; ctx.fillText('pessoa, não conta', ox + p.x * w + 5, oy + p.y * h - 5); }
