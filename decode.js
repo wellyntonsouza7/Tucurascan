@@ -1,6 +1,6 @@
 /* Pós-processamento do YOLOX (puro, testável em Node). Pessoas saem numa lista à parte e nunca viram animal. */
 (function (root) {
-  const ANIMALS = [15, 16, 17, 18, 19, 20, 21, 22, 23], PERSON = 0;
+  const ANIMALS = [15, 16, 17, 18, 19, 20, 21, 22, 23, 14], PERSON = 0;
   const grids = {};
   function grid(S) {
     if (grids[S]) return grids[S]; const g = [];
@@ -22,6 +22,19 @@
   }
   function nms(a, thr) { a.sort((x, y) => y.score - x.score); const k = []; for (const d of a) if (!k.some(q => biou(q.box, d.box) > thr)) k.push(d); return k; }
   const mergeDetections = raw => ({ animals: nms(raw.filter(d => !d.person), 0.65), people: nms(raw.filter(d => d.person), 0.5) });
-  const api = { decodeYolox, mergeDetections };
+  /** Junta os dois recortes de uma imagem deitada: animal na emenda sai pela metade em um deles (ou nos dois). */
+  function joinTiles(left, right, x0, x1) {       // recorte esquerdo termina em x1; o direito começa em x0
+    const tol = (x1 - x0) * 0.04 + 3, L = left.map(d => ({ ...d, cutR: d.box[2] > x1 - tol })), R = right.map(d => ({ ...d, cutL: d.box[0] < x0 + tol }));
+    const ar = b => (b[2] - b[0]) * (b[3] - b[1]), inside = (a, b) => { const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]); return w > 0 && h > 0 ? w * h / ar(a) : 0; };
+    const vert = (a, b) => (Math.min(a[3], b[3]) - Math.max(a[1], b[1])) / (Math.max(a[3], b[3]) - Math.min(a[1], b[1]));
+    const same = (a, b) => !!a.person === !!b.person;
+    for (const a of L) if (a.cutR) for (const b of R) if (b.cutL && !b.gone && same(a, b) && vert(a.box, b.box) > 0.55) {   // metade + metade = um animal
+      a.box = [Math.min(a.box[0], b.box[0]), Math.min(a.box[1], b.box[1]), Math.max(a.box[2], b.box[2]), Math.max(a.box[3], b.box[3])]; a.score = Math.max(a.score, b.score); a.cutR = false; b.gone = true; break;
+    }
+    const keepL = L.filter(a => !(a.cutR && R.some(b => !b.gone && !b.cutL && same(a, b) && inside(a.box, b.box) > 0.7)));
+    const keepR = R.filter(b => !b.gone && !(b.cutL && L.some(a => !a.cutR && same(a, b) && inside(b.box, a.box) > 0.7)));
+    return keepL.concat(keepR);
+  }
+  const api = { joinTiles, decodeYolox, mergeDetections };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else Object.assign(root, api);
 })(typeof self !== 'undefined' ? self : globalThis);

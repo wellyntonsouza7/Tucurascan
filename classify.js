@@ -13,8 +13,8 @@
   }
   function species(cls) {
     if (!cls) return 'bovino';
-    // cls segue ANIMALS do detector: [gato?,cao,equino,ovino,bovino,elefante,urso,zebra,girafa]
-    const v = { cao: cls[1], equino: cls[2] + (cls[7] || 0), ovino: cls[3], bovino: cls[4] + (cls[5] || 0) + (cls[6] || 0) };
+    // cls segue ANIMALS do detector: [gato,cao,equino,ovino,bovino,elefante,urso,zebra,girafa,ave]
+    const v = { gato: cls[0], ave: cls[9] || 0, cao: cls[1], equino: cls[2] + (cls[7] || 0), ovino: cls[3], bovino: cls[4] + (cls[5] || 0) + (cls[6] || 0) };
     const best = Object.keys(v).sort((a, b) => v[b] - v[a])[0];
     return best !== 'bovino' && v[best] > v.bovino * 1.6 ? best : 'bovino';   // na dúvida, bovino
   }

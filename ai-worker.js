@@ -7,10 +7,14 @@ let session, input, counter, prevGray, band, sinceSeen, frames, photos, msAvg = 
 const net = new OffscreenCanvas(S, S), nx = net.getContext('2d', { willReadFrequently: true });
 const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * S * S);
-let stats, sid = 0;
+let stats, sid = 0, target = 'auto', sawBig = false;
+const kind = d => species(d.cls || null);
+/** Que animal entra na conta. No automático valem gado, cavalo, carneiro e aves; cão e gato nunca.
+    Ave no meio do gado (garça, por exemplo) não conta no automático. */
+const accept = t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return k === target; if (k === 'ave') return !sawBig; sawBig = true; return true; };
 
 function reset() {
-  counter = new HerdCounter(); prevGray = null; band = null; sinceSeen = 0; frames = 0; photos = new Map();
+  counter = new HerdCounter({ accept }); sawBig = false; prevGray = null; band = null; sinceSeen = 0; frames = 0; photos = new Map();
   stats = { n: 0, lum: 0, move: 0, crowd: 0, tiny: 0, withAnimals: 0 };
 }
 
@@ -50,7 +54,7 @@ async function detect(bmp) {
     if (band === null || frames % STEP_FULL === 0) { const f = await full(); const c = center(f); if (c !== null) band = c; }
     const y = Math.max(0, Math.min(H - W, Math.round((band ?? H / 2) - W / 2))); raw = await detectTile(bmp, 0, y, W);
     const c = center(raw); if (c !== null) { band = band === null ? c : band * 0.8 + c * 0.2; sinceSeen = 0; } else if (++sinceSeen > 8) { band = null; sinceSeen = 0; }
-  } else if (msAvg < 320) raw = (await detectTile(bmp, 0, 0, H)).concat(await detectTile(bmp, W - H, 0, H));
+  } else if (msAvg < 320) raw = joinTiles(await detectTile(bmp, 0, 0, H), await detectTile(bmp, W - H, 0, H), W - H, H);
   else raw = await full();
   return mergeDetections(raw);
 }
@@ -84,7 +88,7 @@ async function frame({ bmp, t }) {
   const shift = prevGray && prevGray.length === gray.length ? estimateShift(prevGray, gray, gw, gh) : { dx: 0, dy: 0 }; prevGray = gray;
   const { animals, people } = await detect(bmp);
   const norm = a => ({ x: a.box[0] / W, y: a.box[1] / H, w: (a.box[2] - a.box[0]) / W, h: (a.box[3] - a.box[1]) / H, score: a.score, cls: a.cls });
-  const dets = animals.map(norm), ppl = people.map(norm);
+  const dets = animals.map(norm).filter(d => target === 'ave' ? kind(d) === 'ave' : target === 'auto' ? !(sawBig && kind(d) === 'ave') : kind(d) !== 'ave'), ppl = people.map(norm);
   const sw = 360, sh = Math.round(360 * aspect); small.width = sw; small.height = sh; sx.drawImage(bmp, 0, 0, sw, sh);
   const sd = sx.getImageData(0, 0, sw, sh).data; for (const d of dets) if (d.score >= .15) d.rgb = coatRGB(sd, sw, sh, d);
   const added = counter.update(dets, t, shift, aspect, ppl); frames++;
@@ -108,6 +112,6 @@ async function finish() {
 
 onmessage = e => {
   const m = e.data;
-  chain = chain.then(() => { if (m.sid) sid = m.sid; return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : null; })
+  chain = chain.then(() => { if (m.sid) sid = m.sid; if (m.target) target = m.target; return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : null; })
     .catch(err => postMessage({ type: 'error', sid: m.sid, stage: m.type, message: String(err?.message || err) }));
 };

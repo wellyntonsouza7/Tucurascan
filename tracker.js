@@ -72,6 +72,7 @@
       let added = [];
       for (const t of this.tracks) {
         if (t.counted || t.doubt || !hit.has(t) || t.hits < o.minHits || now - t.first < o.minAge) continue;
+        if (o.accept && !o.accept(t)) continue;   // não é o tipo de animal que se quer contar
         // muito achatado = lombo aparecendo atrás de outro, telhado, cocho... só conta se aparecer o corpo
         if (t.box.w / t.box.h > o.flat) continue;
         // nasceu "dentro" de um animal já contado? provavelmente é parte dele / do bolo: dúvida, não conta

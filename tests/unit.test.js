@@ -1,5 +1,5 @@
 const test = require('node:test'); const assert = require('node:assert');
-const { HerdCounter } = require('../tracker.js'); const { decodeYolox, mergeDetections } = require('../decode.js'); const { classify } = require('../classify.js');
+const { HerdCounter } = require('../tracker.js'); const { decodeYolox, mergeDetections, joinTiles } = require('../decode.js'); const { classify } = require('../classify.js');
 
 test('conta cada animal uma única vez, sem linha', () => {
   const hc = new HerdCounter({ minHits: 3, memory: 25000 });
@@ -36,4 +36,10 @@ test('bezerro é sugerido pelo tamanho; pouco dado fica como adulto', () => {
   const cls = [0, 0, 0, 0, 5, 0, 0, 0, 0], mk = (h, n = 8) => ({ cls, samples: Array(n).fill([.6, h]), rgb: [150, 140, 130] });
   const r = classify([mk(.2), mk(.21), mk(.19), mk(.2), mk(.2), mk(.12), mk(.1, 1)]);
   assert.deepStrictEqual(r.map(x => x.size), ['adulto', 'adulto', 'adulto', 'adulto', 'adulto', 'bezerro', 'adulto']); assert.ok(r.every(x => x.species === 'bovino'));
+});
+test('celular deitado: animal na emenda dos recortes vira um só', () => {
+  const d = (...box) => ({ box, score: .8, cls: [] });
+  assert.strictEqual(joinTiles([d(300, 100, 718, 300)], [d(562, 105, 900, 300)], 560, 720).length, 1);   // cortado nos dois
+  assert.strictEqual(joinTiles([d(600, 100, 718, 300)], [d(600, 100, 800, 300)], 560, 720).length, 1);   // cortado em um
+  assert.strictEqual(joinTiles([d(100, 100, 250, 300)], [d(900, 100, 1100, 300)], 560, 720).length, 2);  // dois animais
 });

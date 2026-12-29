@@ -39,10 +39,11 @@
       <span class="tag-hole" aria-hidden="true"></span>
       <span class="tag-top"><span id="tag-label">Pronto para contar</span><span id="tag-date"></span></span>
       <span class="tag-num" id="tag-num">000</span>
-      <span class="tag-foot" id="tag-foot">Filme o gado passando. O total aparece aqui.</span>
+      <span class="tag-foot" id="tag-foot">Filme os animais passando. O total aparece aqui.</span>
     </button>
     <div class="cta">
       <h1 class="sr">TucuraScan: contagem de gado por vídeo</h1>
+      <div class="pick"><span id="pick-l">O que vamos contar?</span><div class="seg" id="h-target"></div></div>
       <button class="btn primary" id="btn-live"><svg><use href="#i-cam"/></svg>Contar ao vivo</button>
       <button class="btn" id="btn-upload"><svg><use href="#i-up"/></svg>Enviar vídeo</button>
       <input type="file" id="file-input" accept="video/*" hidden>
@@ -71,7 +72,7 @@
       <div class="scrub" id="scrub" hidden><div id="scrub-bar"></div><div id="scrub-ticks"></div></div>
       <div class="deck-row">
         <div class="count-tag" aria-live="polite"><span id="count">0</span></div>
-        <div class="deck-info"><b id="info-main">cabeças</b><span id="info">Aponte para o gado</span></div>
+        <div class="deck-info"><b id="info-main">cabeças</b><span id="info">Aponte para os animais</span></div>
         <button class="plus" id="btn-plus" aria-label="Somar um animal que a IA não viu">+1</button>
         <button class="shutter" id="btn-start" aria-label="Começar a contar"><i></i></button>
       </div>
@@ -88,12 +89,13 @@
       <span class="tag-num" id="r-total">0</span>
       <div class="tag-step"><button id="r-minus" aria-label="Tirar um">−</button><span id="r-adj">cabeças</span><button id="r-plus" aria-label="Somar um">+</button></div>
     </div>
+    <div class="saved" id="r-video" hidden><div><b>Vídeo filmado</b><span id="r-video-info"></span></div><button class="btn primary" id="r-video-save">Salvar vídeo</button></div>
     <div class="check" id="r-check"><label for="r-expected">Quantos deveriam ser?</label><input id="r-expected" type="number" min="0" inputmode="numeric" placeholder="0"><output id="r-diff"></output></div>
     <div class="quality" id="r-quality"></div>
     <h2>Composição</h2><p class="muted sm" id="r-kinds-note"></p>
     <div class="kinds" id="r-kinds"></div>
     <div class="h-row"><h2>Animal por animal</h2><span class="muted sm" id="r-album-n"></span></div>
-    <div class="brush" id="r-brush"><p>Marque vacas, touros e bezerros: escolha e vá tocando nas fotos.</p><div class="seg" id="r-seg"></div><button class="link" id="r-rest" hidden>Marcar o resto como vaca</button></div>
+    <div class="brush" id="r-brush"><p>Escolha a categoria e vá tocando nas fotos.</p><div class="seg" id="r-seg"></div><button class="link" id="r-rest" hidden>Marcar o resto como vaca</button></div>
     <div class="album" id="r-album"></div>
     <h2>Ritmo da passagem</h2><svg id="r-chart" viewBox="0 0 320 84" preserveAspectRatio="none" role="img" aria-label="Animais contados ao longo do vídeo"></svg><div class="axis"><span>início</span><span id="r-end"></span></div>
     <h2>Dados do lote</h2>

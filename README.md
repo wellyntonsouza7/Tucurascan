@@ -3,7 +3,8 @@
 PWA gratuito que conta gado por vídeo, ao vivo ou enviado. Tudo roda no próprio aparelho: sem servidor, sem conta, sem API paga. Vídeos e fotos não saem do celular.
 
 - Cada animal recebe um número e uma foto; toque para tirar da conta ou corrigir.
-- Pessoas são ignoradas. Espécie automática; bezerro é sugerido pelo tamanho; vaca e touro são marcados por você nas fotos.
+- Reconhece gado, cavalo, ovino e aves; pessoas, cães e gatos não contam. Bezerro é sugerido pelo tamanho; vaca/touro, galinha/galo etc. são marcados por você nas fotos.
+- O vídeo filmado ao vivo pode ser salvo no celular.
 - Esperado x contado, qualidade da filmagem, imagem para WhatsApp, planilha CSV, PDF e histórico.
 
 ## Arquivos

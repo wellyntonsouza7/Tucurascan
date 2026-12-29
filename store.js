@@ -9,7 +9,7 @@ const Store = (() => {
   async function save(l) { mem.set(l.id, l); if (noDb) return; try { const p = await pack(l); await tx('readwrite', s => s.put(p)); } catch (e) { noDb = true; throw e; } }
   async function all() { let d = []; try { d = (await tx('readonly', s => s.getAll())).map(unpack); } catch { noDb = true; } for (const l of mem.values()) if (!d.some(x => x.id === l.id)) d.push(l); return d.sort((a, b) => b.date - a.date); }
   async function del(id) { mem.delete(id); try { await tx('readwrite', s => s.delete(id)); } catch { } }
-  const DEF = { farm: '', sound: true, vibrate: true, seenTips: false };
+  const DEF = { farm: '', sound: true, vibrate: true, record: true, target: 'auto', seenTips: false };
   const settings = () => { try { return { ...DEF, ...JSON.parse(localStorage.getItem('ts.settings')) }; } catch { return { ...DEF }; } };
   const set = p => { try { localStorage.setItem('ts.settings', JSON.stringify({ ...settings(), ...p })); } catch { } };
   // histórico das versões anteriores

@@ -60,6 +60,12 @@ test('ao vivo: câmera abre e contagem inicia/finaliza', async ({ page }, info) 
   await page.click('#btn-start'); await page.waitForTimeout(2500);
   await page.click('#btn-start');
   await expect(page.locator('#view-report')).toHaveClass(/active/);
+  await expect(page.locator('#r-video')).toBeVisible();                    // vídeo filmado pode ser salvo
+  await page.evaluate(() => { navigator.canShare = () => false; });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#r-video-save')]);
+  expect(d.suggestedFilename()).toMatch(/\.(mp4|webm)$/); const saved = path.join(info.outputDir, d.suggestedFilename()); await d.saveAs(saved);
+  await page.click('#btn-report-back'); await page.setInputFiles('#file-input', saved);   // e abre de novo no app
+  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 90_000 });
 });
 
 test('ao vivo sem câmera/permissão mostra mensagem clara', async ({ browser, baseURL }, info) => {
@@ -113,4 +119,13 @@ test('depois de abrir uma vez, funciona sem internet', async ({ page, context },
   await page.reload(); await expect(page.locator('#ai-state')).toContainText('IA pronta', { timeout: 90_000 });
   await context.setOffline(true); await page.reload();
   await expect(page.locator('#ai-state')).toContainText('IA pronta', { timeout: 90_000 });
+});
+
+test('escolher aves muda a contagem e as categorias do relatório', async ({ page }) => {
+  await page.goto('/'); await page.locator('#h-target button', { hasText: 'Aves' }).click();
+  expect(await page.evaluate(() => Store.settings().target)).toBe('ave');
+  await page.evaluate(() => Store.save({ id: 'a1', date: Date.now(), mode: 'file', target: 'ave', durMs: 9000, lot: 'Galinheiro', note: '', expected: null, extra: 0, events: [], animals: [1, 2, 3].map(n => ({ n, at: n, blob: null, species: 'ave', size: 'adulto', coat: 'clara' })) }));
+  await page.reload(); await page.locator('#recent button').first().click();
+  await page.locator('#r-seg button', { hasText: 'Galo' }).click(); await page.locator('#r-album button').first().click(); await page.click('#r-rest');
+  expect(await page.locator('#r-kinds .k').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()))).toEqual(['Galinhas 2', 'Galos 1']);
 });
