@@ -18,7 +18,7 @@ const Report = (() => {
     g.fillStyle = '#eef0ea'; g.fillRect(0, 0, W, H); g.fillStyle = '#ffc400';
     g.beginPath(); g.arc(W / 2, 120, 76, Math.PI, 0); g.rect(W / 2 - 76, 119, 152, 60); g.fill(); g.beginPath(); g.moveTo(100, 160); g.arcTo(W - 60, 160, W - 60, 800, 44); g.arcTo(W - 60, 800, 60, 800, 44); g.arcTo(60, 800, 60, 160, 44); g.arcTo(60, 160, 200, 160, 44); g.fill();
     g.fillStyle = '#eef0ea'; g.beginPath(); g.arc(W / 2, 124, 26, 0, 7); g.fill(); g.fillStyle = '#12150f'; g.textBaseline = 'alphabetic';
-    font(700, 40); g.fillText((l.lot || 'Lote sem nome').slice(0, 30), 110, 262); const t = String(Store.total(l)); let s = 520; do { font(800, s, 'ultra-condensed'); s -= 20; } while (g.measureText(t).width > W - 220); g.fillText(t, 100, 680);
+    font(700, 40); g.fillText((l.lot || 'Contagem do rebanho').slice(0, 30), 110, 262); const t = String(Store.total(l)); let s = 520; do { font(800, s, 'ultra-condensed'); s -= 20; } while (g.measureText(t).width > W - 220); g.fillText(t, 100, 680);
     font(700, 40); g.fillText(unit(l), 110, 756); font(500, 32); const d = fmtDate(l.date); g.fillText(d, W - 110 - g.measureText(d).width, 756);
     let y = 868; font(700, 36);
     if (l.expected) { const df = Store.total(l) - l.expected; g.fillStyle = df ? '#c53a17' : '#1b7441'; g.fillText(df ? `Esperado ${l.expected}: ${df < 0 ? 'faltam ' + -df : 'sobram ' + df}` : `Confere com o esperado (${l.expected})`, 60, y); y += 62; g.fillStyle = '#12150f'; }

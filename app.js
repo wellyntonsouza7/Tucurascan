@@ -2,13 +2,13 @@
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
-  let lot = null, view = 'home', wantLive = false;
+  let lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
   function show(v) {
-    view = v; for (const n of ['home', 'history', 'scan', 'report']) $('view-' + n).classList.toggle('active', n === v);
-    document.body.className = v === 'scan' || v === 'report' ? v : ''; document.querySelectorAll('.nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === v));
-    document.querySelector('meta[name=theme-color]').content = v === 'scan' ? '#000000' : '#eef0ea'; scrollTo(0, 0);
-    if (v === 'home' || v === 'history') renderLots();
+    view = v; for (const n of ['welcome', 'home', 'new', 'groups', 'group', 'history', 'scan', 'report']) $('view-' + n).classList.toggle('active', n === v);
+    document.body.className = v === 'scan' || v === 'report' || v === 'welcome' ? v : ''; if (v !== 'scan' && v !== 'report') backTo = v; document.querySelectorAll('.nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === (v === 'group' ? 'groups' : v)));
+    document.querySelector('meta[name=theme-color]').content = v === 'scan' ? '#000000' : v === 'welcome' ? '#12150f' : '#eef0ea'; scrollTo(0, 0);
+    if (['home', 'history', 'groups', 'group'].includes(v)) renderLots(); if (v === 'new') renderNew();
   }
   document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => show(b.dataset.nav));
 
@@ -47,7 +47,7 @@
   const hint = (t, warn) => { $('hint').textContent = t; $('hint').classList.toggle('warn', !!warn); };
 
   function begin(mode) {
-    run = { sid: ++sid, mode, on: false, tracks: new Map(), people: [], extra: 0, count: 0, next: 0, t0: 0, last: null, finishing: false };
+    run = { group: Store.groups().find(g => g.id === S().gid), sid: ++sid, mode, on: false, tracks: new Map(), people: [], extra: 0, count: 0, next: 0, t0: 0, last: null, finishing: false };
     setCount(0); $('info').textContent = mode === 'live' ? 'Aponte para os animais' : 'Preparando'; $('info-main').textContent = { auto: 'animais', bovino: 'cabeças', equino: 'cavalos', ovino: 'ovinos', ave: 'aves' }[S().target]; $('scrub').hidden = mode === 'live'; $('scrub-bar').style.transform = 'scaleX(0)'; $('scrub-ticks').replaceChildren();
     $('btn-start').classList.toggle('running', mode === 'file'); $('btn-start').setAttribute('aria-label', mode === 'live' ? 'Começar a contar' : 'Terminar agora'); $('btn-torch').hidden = true; hint('');
     try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { }
@@ -84,7 +84,7 @@
   }
   async function lockScreen() { try { wake = await navigator.wakeLock?.request('screen'); } catch { } }
   function stopMedia() { run = null; video.pause(); video.onended = null; stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.removeAttribute('src'); video.load(); if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = null; wake?.release?.().catch(() => { }); wake = null; }
-  function leaveScan() { stopMedia(); $('loading').hidden = true; show('home'); }
+  function leaveScan() { stopMedia(); $('loading').hidden = true; show('new'); }
 
   /* envia o quadro atual para a IA (reduzido: lado menor até 720) */
   async function sendFrame(t) {
@@ -163,7 +163,7 @@
   }
   function finish() { if (!run || run.finishing) return; run.finishing = true; run.on = false; run.dur = run.mode === 'file' ? video.currentTime * 1000 : performance.now() - run.t0; stopRec(run); video.pause(); hint('Fechando a conta'); AI.send({ type: 'finish', sid: run.sid }); }
   AI.ondone = async m => {
-    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, lot: '', note: '', expected: null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), low: m.low, high: m.high, doubtful: m.doubtful, peak: m.peak, quality: m.quality };
+    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, gid: r.group?.id || null, lot: r.group?.name || '', note: '', expected: r.group?.expected || null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), low: m.low, high: m.high, doubtful: m.doubtful, peak: m.peak, quality: m.quality };
     if (r.recDone) { const c = await Promise.race([r.recDone, new Promise(k => setTimeout(k, 4000))]); if (run !== r) return; if (c) clip = { ...c, id: lot.id }; }
     stopMedia(); openReport(lot); try { await Store.save(lot); navigator.storage?.persist?.(); } catch { toast('Sem espaço para guardar no aparelho'); }
   };
@@ -221,11 +221,11 @@
   const bump = n => { if (Store.total(lot) + n < 0) return; lot.extra = (lot.extra || 0) + n; paintReport(); save(); };
   $('r-plus').onclick = () => bump(1); $('r-minus').onclick = () => bump(-1);
   $('r-expected').oninput = e => { lot.expected = e.target.value === '' ? null : Math.max(0, Math.round(+e.target.value)); paintReport(); save(); };
-  $('r-lot').oninput = e => { lot.lot = e.target.value; save(); }; $('r-note').oninput = e => { lot.note = e.target.value; save(); };
+  $('r-lot').oninput = e => { lot.lot = e.target.value; const g = Store.groups().find(x => x.name.toLowerCase() === lot.lot.trim().toLowerCase()); lot.gid = g?.id || null; if (g?.expected && !lot.expected) { lot.expected = g.expected; $('r-expected').value = g.expected; paintReport(); } save(); }; $('r-note').oninput = e => { lot.note = e.target.value; save(); };
   const doShare = async () => { const b = await Report.card(lot, S().farm); if (await Report.share(b, 'contagem.png', `${Store.total(lot)} cabeças${lot.lot ? ' - ' + lot.lot : ''}`)) toast('Imagem baixada'); };
-  $('r-share').onclick = $('r-share-top').onclick = doShare; $('r-csv').onclick = () => Report.share(Report.lotCSV(lot), 'lote.csv'); $('r-print').onclick = () => print(); $('btn-csv-all').onclick = async () => Report.share(Report.allCSV(await Store.all()), 'lotes.csv');
-  $('btn-report-back').onclick = () => { clearTimeout(saveT); Store.save(lot).catch(() => { }).then(() => { if (view === 'home') renderLots(); }); show('home'); };
-  $('r-delete').onclick = () => sheet('Apagar este lote?', b => { b.append(el('p', 'muted', 'O total e as fotos somem deste aparelho. Não dá para desfazer.')); const y = el('button', 'btn primary', 'Apagar lote'); y.style.cssText = 'width:100%;margin-top:18px'; y.onclick = async () => { clearTimeout(saveT); await Store.del(lot.id); closeSheet(); show('home'); }; b.append(y); });
+  $('r-share').onclick = $('r-share-top').onclick = doShare; $('r-csv').onclick = () => Report.share(Report.lotCSV(lot), 'lote.csv'); $('r-print').onclick = () => print(); $('btn-csv-all').onclick = async () => Report.share(Report.allCSV((await Store.all()).filter(l => !filter || inGroup(l, filter))), 'contagens.csv');
+  $('btn-report-back').onclick = () => { clearTimeout(saveT); Store.save(lot).catch(() => { }).then(() => { if (['home', 'history', 'group'].includes(view)) renderLots(); }); show(backTo === 'new' ? 'home' : backTo); };
+  $('r-delete').onclick = () => sheet('Apagar esta contagem?', b => { b.append(el('p', 'muted', 'O total e as fotos somem deste aparelho. Não dá para desfazer.')); const y = el('button', 'btn primary', 'Apagar contagem'); y.style.cssText = 'width:100%;margin-top:18px'; y.onclick = async () => { clearTimeout(saveT); await Store.del(lot.id); closeSheet(); show(backTo === 'new' ? 'home' : backTo); }; b.append(y); });
 
   /* ---------- folhas ---------- */
   const dlg = $('sheet'); dlg.onclick = e => { if (e.target === dlg) closeSheet(); }; const closeSheet = () => dlg.close();
@@ -242,22 +242,58 @@
   });
 
   /* ---------- lotes ---------- */
-  function lotItem(l) { const li = el('li'), b = el('button'), ph = el('span', 'ph'), m = el('span', 'm'), P = l.animals.filter(a => a.blob && !a.off).slice(0, 4), use = P.length >= 4 ? P : P.slice(0, 1); if (use.length === 1) ph.classList.add('one'); use.forEach(a => { const i = el('img'); i.src = url(a.blob); i.alt = ''; ph.append(i); }); m.append(el('b', '', l.lot || 'Lote sem nome')); const d = l.expected ? Store.total(l) - l.expected : 0; m.append(el('span', '', new Date(l.date).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))); if (d) { m.append(document.createElement('br'), el('span', 'miss', d < 0 ? `faltam ${-d}` : `sobram ${d}`)); } b.append(ph, m, el('span', 'n', Store.total(l))); b.onclick = () => openReport(l); li.append(b); return li; }
+  function lotItem(l) { const li = el('li'), b = el('button'), ph = el('span', 'ph'), m = el('span', 'm'), P = l.animals.filter(a => a.blob && !a.off).slice(0, 4), use = P.length >= 4 ? P : P.slice(0, 1); if (use.length === 1) ph.classList.add('one'); use.forEach(a => { const i = el('img'); i.src = url(a.blob); i.alt = ''; ph.append(i); }); m.append(el('b', '', l.lot || 'Sem lote')); const d = l.expected ? Store.total(l) - l.expected : 0; m.append(el('span', '', new Date(l.date).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))); if (d) { m.append(document.createElement('br'), el('span', 'miss', d < 0 ? `faltam ${-d}` : `sobram ${d}`)); } b.append(ph, m, el('span', 'n', Store.total(l))); b.onclick = () => openReport(l); li.append(b); return li; }
+  const inGroup = (l, g) => l.gid ? l.gid === g.id : !!l.lot && l.lot.trim().toLowerCase() === g.name.toLowerCase();
+  const diffText = (n, e) => !e ? '' : n < e ? `Faltam ${e - n}` : n > e ? `Sobram ${n - e}` : 'Confere com o esperado';
+  function trend(H) { const R = H.slice(0, 12).reverse(), mx = Math.max(1, ...R.map(Store.total)); return R.length > 1 ? `<svg viewBox="0 0 ${Math.max(6, R.length) * 40} 120" preserveAspectRatio="xMinYMax meet" role="img" aria-label="Totais das últimas contagens">${R.map((l, i) => { const v = Store.total(l), h = v / mx * 92; return `<rect x="${i * 40 + 3}" y="${120 - h}" width="34" height="${h}" rx="3" fill="${i === R.length - 1 ? '#ffc400' : '#12150f'}"/><text x="${i * 40 + 20}" y="${114 - h}" text-anchor="middle" font-size="14" font-weight="700" fill="#12150f">${v}</text>`; }).join('')}</svg>` : ''; }
+  function chips(box, opts, val, cb) { box.hidden = !opts.length; box.replaceChildren(...opts.map(([v, n]) => { const b = el('button', v === val ? 'on' : '', n); b.setAttribute('aria-pressed', v === val); b.onclick = () => cb(v); return b; })); }
+  const kindName = g => (g.kind === 'pasto' ? 'Pasto' : 'Lote') + (g.expected ? `, ${g.expected} esperados` : '');
+  function renderGroups(L) {
+    const G = Store.groups(); $('groups-empty').hidden = !!G.length;
+    $('groups').replaceChildren(...G.map(g => { const last = L.find(l => inGroup(l, g)), n = last && Store.total(last), li = el('li'), b = el('button'); b.append(el('b', '', g.name)); const s = el('span', 's', kindName(g)); if (last && g.expected && n !== g.expected) s.append(el('span', 'miss', '. ' + diffText(n, g.expected))); b.append(s, el('span', 'n', last ? n : '–')); b.onclick = () => { gid = g.id; show('group'); }; li.append(b); return li; }));
+    if (view !== 'group') return; const g = G.find(x => x.id === gid); if (!g) return show('groups');
+    const M = L.filter(l => inGroup(l, g)), last = M[0], n = last ? Store.total(last) : 0, d = $('g-diff'); $('g-name').textContent = g.name; $('g-info').textContent = kindName(g); $('g-num').textContent = last ? n : '–'; $('g-when').textContent = last ? 'contados em ' + new Date(last.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' }) : 'ainda não contado';
+    d.textContent = last ? diffText(n, g.expected) : ''; d.className = n === g.expected ? 'ok' : 'bad'; $('g-lots').replaceChildren(...M.map(lotItem)); $('g-empty').hidden = !!M.length; $('g-trend').innerHTML = trend(M);
+  }
+  function groupSheet(g, done) {
+    sheet(g ? 'Editar' : 'Criar lote ou pasto', b => {
+      const v = { kind: 'lote', name: '', expected: null, species: 'auto', ...g }, f = (t, type, val, ph, cb) => { const l = el('label', 'fld', t), i = el('input'); i.type = type; i.value = val ?? ''; i.placeholder = ph; if (type === 'number') { i.inputMode = 'numeric'; i.min = 0; } else i.maxLength = 40; i.oninput = () => cb(i.value); l.append(i); b.append(l); return i; };
+      b.append(seg([['lote', 'Lote'], ['pasto', 'Pasto']], v.kind, x => { v.kind = x; })); const nm = f('Nome', 'text', v.name, 'Pasto Sul, Lote 3', x => { v.name = x; }); nm.id = 'gf-name'; f('Quantos animais deveria ter?', 'number', v.expected, 'Opcional', x => { v.expected = Math.round(+x) || null; }).id = 'gf-exp';
+      b.append(el('p', 'sm', 'Animal'), seg(TARGETS, v.species, x => { v.species = x; })); const ok = el('button', 'btn primary wide', g ? 'Salvar' : 'Criar'); ok.id = 'gf-ok';
+      ok.onclick = () => { v.name = v.name.trim(); const G = Store.groups(); if (!v.name) { nm.focus(); return toast('Dê um nome'); } if (G.some(x => x.id !== v.id && x.name.toLowerCase() === v.name.toLowerCase())) return toast('Já existe um com esse nome'); if (g) Store.setGroups(G.map(x => x.id === g.id ? v : x)); else { v.id = 'g' + Date.now(); Store.setGroups([...G, v]); } closeSheet(); done(v); }; b.append(ok);
+      if (g) { const x = el('button', 'link danger', 'Apagar este ' + g.kind); x.onclick = () => { if (x.dataset.sure) { Store.setGroups(Store.groups().filter(y => y.id !== g.id)); if (S().gid === g.id) Store.set({ gid: null }); closeSheet(); show('groups'); toast('Apagado. Os relatórios continuam guardados.'); } else { x.dataset.sure = 1; x.textContent = 'Toque de novo para apagar'; } }; b.append(x); }
+    });
+  }
+  const openGroup = g => { gid = g.id; show('group'); };
+  $('btn-new-lot').onclick = $('btn-new-lot2').onclick = () => groupSheet(null, openGroup); $('btn-group-back').onclick = () => show('groups');
+  $('g-edit').onclick = () => { const old = Store.groups().find(g => g.id === gid); groupSheet(old, async v => { if (old.name !== v.name) for (const l of await Store.all()) if (inGroup(l, old)) { l.lot = v.name; l.gid = v.id; await Store.save(l).catch(() => { }); } show('group'); }); };
+  const choose = g => { Store.set({ gid: g?.id || null, ...(g && { target: g.species || 'auto' }) }); renderNew(); };
+  $('g-count').onclick = () => { choose(Store.groups().find(g => g.id === gid)); show('new'); };
+  const TARGETS = [['auto', 'Auto'], ['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Carneiro'], ['ave', 'Aves']];
+  function renderNew() {
+    const G = Store.groups(), cur = G.find(g => g.id === S().gid); chips($('n-groups'), [[null, 'Sem lote'], ...G.map(g => [g.id, g.name]), ['+', '+ Criar']], cur?.id || null, v => v === '+' ? groupSheet(null, choose) : choose(G.find(g => g.id === v)));
+    const s = seg(TARGETS, S().target, v => Store.set({ target: v })); s.id = 'h-target'; s.setAttribute('role', 'group'); s.setAttribute('aria-labelledby', 'pick-l'); $('h-target').replaceWith(s); $('n-groups').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  function welcome() {
+    show('welcome'); $('w-farm').value = S().farm; const t0 = performance.now(), n = $('w-num'); (function up() { const k = Math.min(1, (performance.now() - t0) / 2200); n.textContent = Math.round(38 * (1 - (1 - k) ** 3)); if (k < 1 && view === 'welcome') requestAnimationFrame(up); })();
+    $('w-go').onclick = () => { Store.set({ started: true, farm: $('w-farm').value.trim() }); show('home'); };
+  }
   let renderN = 0;
   async function renderLots() {
-    const n = ++renderN, L = await Store.all(); if (n !== renderN || view === 'report' || view === 'scan') return; urls.forEach(URL.revokeObjectURL); urls = [];
-    const last = L[0]; $('tag-num').textContent = last ? Store.total(last) : '000'; $('tag-num').classList.toggle('n4', !!last && Store.total(last) > 999); $('tag-label').textContent = last ? 'Último lote' : 'Pronto para contar'; $('tag-date').textContent = last ? new Date(last.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }) : ''; $('tag-foot').textContent = last ? (last.lot || 'Lote sem nome') + (last.expected ? `, esperado ${last.expected}` : '') : 'Filme os animais passando. O total aparece aqui.'; $('home-tag').onclick = () => last ? openReport(last) : live();
+    const n = ++renderN, L = await Store.all(); if (n !== renderN || !['home', 'history', 'groups', 'group'].includes(view)) return; $('farm').textContent = S().farm; renderGroups(L); urls.forEach(URL.revokeObjectURL); urls = [];
+    const last = L[0]; $('tag-num').textContent = last ? Store.total(last) : '000'; $('tag-num').classList.toggle('n4', !!last && Store.total(last) > 999); $('tag-label').textContent = last ? 'Última contagem' : 'Pronto para contar'; $('tag-date').textContent = last ? new Date(last.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }) : ''; $('tag-foot').textContent = last ? (last.lot || 'Sem lote') + (last.expected ? `, esperado ${last.expected}` : '') : 'Filme os animais passando. O total aparece aqui.'; $('home-tag').onclick = () => last ? openReport(last) : show('new');
     const now = new Date(), T = L.map(Store.total), mon = L.filter(l => { const d = new Date(l.date); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); }); $('strip').hidden = !L.length; $('s-month').textContent = mon.reduce((a, l) => a + Store.total(l), 0); $('s-n').textContent = L.length; $('s-max').textContent = Math.max(0, ...T);
-    $('recent-wrap').hidden = !L.length; const home = view === 'home'; $('recent').replaceChildren(...(home ? L.slice(0, 3).map(lotItem) : [])); $('history').replaceChildren(...(home ? [] : L.map(lotItem))); $('history-empty').hidden = !!L.length; $('btn-csv-all').hidden = !L.length; $('lots-dl').replaceChildren(...[...new Set(L.map(l => l.lot).filter(Boolean))].map(v => { const o = el('option'); o.value = v; return o; }));
-    const R = L.slice(0, 12).reverse(), mx = Math.max(1, ...R.map(Store.total)); $('trend').innerHTML = R.length > 1 ? `<svg viewBox="0 0 ${R.length * 40} 120" preserveAspectRatio="xMinYMax meet" role="img" aria-label="Totais dos últimos lotes">${R.map((l, i) => { const v = Store.total(l), h = v / mx * 92; return `<rect x="${i * 40 + 3}" y="${120 - h}" width="34" height="${h}" rx="3" fill="${i === R.length - 1 ? '#ffc400' : '#12150f'}"/><text x="${i * 40 + 20}" y="${114 - h}" text-anchor="middle" font-size="14" font-weight="700" fill="#12150f">${v}</text>`; }).join('')}</svg>` : '';
+    $('recent-wrap').hidden = !L.length; const home = view === 'home'; $('recent').replaceChildren(...(home ? L.slice(0, 3).map(lotItem) : [])); const G = Store.groups(); if (filter && !G.some(g => g.id === filter.id)) filter = null; const H = view === 'history' ? L.filter(l => !filter || inGroup(l, filter)) : []; chips($('h-filter'), G.length ? [[null, 'Todos'], ...G.map(g => [g.id, g.name])] : [], filter?.id || null, v => { filter = G.find(g => g.id === v) || null; renderLots(); });
+    $('history').replaceChildren(...H.map(lotItem)); $('history-empty').hidden = !!H.length; $('btn-csv-all').hidden = !H.length; $('lots-dl').replaceChildren(...[...new Set([...G.map(g => g.name), ...L.map(l => l.lot)].filter(Boolean))].map(v => { const o = el('option'); o.value = v; return o; }));
+    $('trend').innerHTML = trend(H);
   }
 
   /* ---------- eventos ---------- */
   const live = () => S().seenTips ? openScan('live') : tips(() => openScan('live'));
-  $('btn-live').onclick = $('nav-go').onclick = live; $('btn-upload').onclick = () => $('file-input').click();
+  $('btn-live').onclick = live; $('nav-go').onclick = $('btn-new').onclick = () => show('new'); $('btn-new-back').onclick = () => show('home'); $('btn-upload').onclick = () => $('file-input').click();
   $('file-input').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openScan('file', f); };
   $('btn-back').onclick = () => { if (run) stopRec(run); leaveScan(); };
-  { const s = seg([['auto', 'Auto'], ['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Carneiro'], ['ave', 'Aves']], S().target, v => Store.set({ target: v })); s.id = 'h-target'; s.setAttribute('role', 'group'); s.setAttribute('aria-labelledby', 'pick-l'); $('h-target').replaceWith(s); } $('btn-start').onclick = () => { if (!run) return; run.on ? finish() : run.mode === 'live' && !run.finishing && startLive(); };
+  $('btn-start').onclick = () => { if (!run) return; run.on ? finish() : run.mode === 'live' && !run.finishing && startLive(); };
   $('btn-plus').onclick = () => { if (!run) return; run.extra++; setCount(run.count + run.extra); tick(); toast('Somado 1 na mão'); };
   const paintSound = () => $('snd').setAttribute('href', S().sound ? '#i-sound' : '#i-mute'); $('btn-sound').onclick = () => { Store.set({ sound: !S().sound }); paintSound(); }; paintSound();
   document.addEventListener('visibilitychange', () => { if (!run?.on) return; if (!document.hidden) { lockScreen(); if (run.mode === 'file' && !run.held && !run.ended && !run.seek) play(); } });
@@ -269,5 +305,5 @@
   async function install() { if (prompt) { prompt.prompt(); await prompt.userChoice; prompt = null; return; } sheet('Instalar no celular', b => { const u = el('ul', 'steps'); for (const [t, d] of ios ? [['Toque em Compartilhar', 'O quadrado com a seta para cima, na barra do navegador ou no menu.'], ['Adicionar à Tela de Início', 'Role a lista para achar a opção.'], ['Confirme em Adicionar', 'O brinco amarelo aparece junto dos seus aplicativos.']] : [['Abra o menu do navegador', 'Os três pontos no canto.'], ['Toque em Instalar aplicativo', 'Em alguns aparelhos: Adicionar à tela inicial.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } b.append(u); }); }
   $('btn-install').onclick = install;
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
-  Store.migrate().then(() => { show('home'); if (new URLSearchParams(location.search).get('acao') === 'vivo') live(); }); setTimeout(() => AI.load().catch(() => { }), 600);
+  Store.migrate().then(() => { S().started ? show('home') : welcome(); if (new URLSearchParams(location.search).get('acao') === 'vivo') live(); }); setTimeout(() => AI.load().catch(() => { }), 600);
 })();

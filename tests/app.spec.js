@@ -8,15 +8,18 @@ const luminance = async (page) => page.evaluate(() => {
   return { visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.top < innerHeight, color: getComputedStyle(h).color };
 });
 
-test.beforeEach(async ({ page }) => {
+const passaBoasVindas = () => { try { if (!localStorage.getItem('ts.settings')) localStorage.setItem('ts.settings', '{"started":true}'); } catch { } };
+test.beforeEach(async ({ page }, info) => {
+  if (!info.title.includes('primeira abertura')) await page.addInitScript(passaBoasVindas);
   page.on('pageerror', e => { throw new Error('Erro de JS: ' + e.message); });
 });
 
 test('tela inicial aparece com título e botões', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('h1')).toContainText('TucuraScan');
+  await expect(page.locator('#btn-new')).toBeVisible(); await page.click('#btn-new');
   await expect(page.locator('#btn-live')).toBeVisible();
-  await expect(page.locator('#btn-upload')).toBeVisible();
+  await expect(page.locator('#btn-upload')).toBeVisible(); await page.click('#btn-new-back');
   const l = await luminance(page); expect(l.visible).toBe(true);
   // nada fora da tela na horizontal (layout quebrado)
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -47,13 +50,13 @@ test('vídeo inválido mostra erro na tela (não fica escuro)', async ({ page })
   await page.setInputFiles('#file-input', { name: 'ruim.mp4', mimeType: 'video/mp4', buffer: Buffer.from('isto nao e um video') });
   await expect(page.locator('.err-msg')).toBeVisible({ timeout: 90_000 });
   await page.click('#err-back');
-  await expect(page.locator('#view-home')).toHaveClass(/active/);
+  await expect(page.locator('#view-new')).toHaveClass(/active/);
 });
 
 test('ao vivo: câmera abre e contagem inicia/finaliza', async ({ page }, info) => {
   test.skip(!!info.project.metadata?.noCamera, 'WebKit sem câmera falsa');
   await page.goto('/');
-  await page.click('#btn-live'); await page.click('#tips-ok');
+  await page.click('#nav-go'); await page.click('#btn-live'); await page.click('#tips-ok');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 90_000 });
   const dims = await page.$eval('#video', v => [v.videoWidth, v.videoHeight]);
   expect(dims[0]).toBeGreaterThan(0);
@@ -70,10 +73,10 @@ test('ao vivo: câmera abre e contagem inicia/finaliza', async ({ page }, info) 
 
 test('ao vivo sem câmera/permissão mostra mensagem clara', async ({ browser, baseURL }, info) => {
   const ctx = await browser.newContext({ ...info.project.use, permissions: [] , baseURL });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); await page.addInitScript(passaBoasVindas);
   await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' })); });
   await page.goto('/');
-  await page.click('#btn-live'); await page.click('#tips-ok');
+  await page.click('#nav-go'); await page.click('#btn-live'); await page.click('#tips-ok');
   await expect(page.locator('.err-msg')).toContainText('câmera', { timeout: 90_000 });
   await ctx.close();
 });
@@ -97,7 +100,7 @@ test('vídeo longo (65 s) abre e é analisado até o relatório', async ({ page 
 
 test('não existe mais linha de contagem na tela', async ({ page }) => {
   await page.goto('/');
-  await page.click('#btn-live'); await page.click('#tips-ok');
+  await page.click('#nav-go'); await page.click('#btn-live'); await page.click('#tips-ok');
   await expect(page.locator('#line-pos')).toHaveCount(0);
   await expect(page.locator('#btn-orient')).toHaveCount(0);
 });
@@ -122,7 +125,7 @@ test('depois de abrir uma vez, funciona sem internet', async ({ page, context },
 });
 
 test('escolher aves muda a contagem e as categorias do relatório', async ({ page }) => {
-  await page.goto('/'); await page.locator('#h-target button', { hasText: 'Aves' }).click();
+  await page.goto('/'); await page.click('#nav-go'); await page.locator('#h-target button', { hasText: 'Aves' }).click();
   expect(await page.evaluate(() => Store.settings().target)).toBe('ave');
   await page.evaluate(() => Store.save({ id: 'a1', date: Date.now(), mode: 'file', target: 'ave', durMs: 9000, lot: 'Galinheiro', note: '', expected: null, extra: 0, events: [], animals: [1, 2, 3].map(n => ({ n, at: n, blob: null, species: 'ave', size: 'adulto', coat: 'clara' })) }));
   await page.reload(); await page.locator('#recent button').first().click();
@@ -144,4 +147,16 @@ test('vídeo que para de tocar no meio ainda chega ao relatório', async ({ page
   await page.evaluate(() => { const v = document.querySelector('#video'); v.play = () => new Promise(() => { }); });   // celular em economia de energia: nunca toca
   await page.setInputFiles('#file-input', videoFile(info));
   await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 100_000 });
+});
+
+test('primeira abertura: boas-vindas, criar pasto e ver o relatório dele', async ({ page }, info) => {
+  await page.goto('/'); await expect(page.locator('#view-welcome')).toHaveClass(/active/);
+  await page.fill('#w-farm', 'Fazenda Boa Vista'); await page.click('#w-go'); await expect(page.locator('#farm')).toHaveText('Fazenda Boa Vista');
+  await page.click('#btn-new-lot'); await page.locator('#sheet button', { hasText: 'Pasto' }).click(); await page.fill('#gf-name', 'Pasto Sul'); await page.fill('#gf-exp', '38'); await page.click('#gf-ok');
+  await expect(page.locator('#g-name')).toHaveText('Pasto Sul'); await page.click('#g-count'); await expect(page.locator('#n-groups .on')).toHaveText('Pasto Sul');
+  await page.setInputFiles('#file-input', videoFile(info)); await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 100_000 });
+  await expect(page.locator('#r-lot')).toHaveValue('Pasto Sul'); await expect(page.locator('#r-diff')).toContainText('Faltam 38'); await page.click('#btn-report-back');
+  await page.locator('.nav [data-nav=history]').click(); await expect(page.locator('#history li')).toHaveCount(1);
+  await page.locator('.nav [data-nav=groups]').click(); await expect(page.locator('#groups')).toContainText('Faltam 38'); await page.locator('#groups button').click(); await expect(page.locator('#g-lots li')).toHaveCount(1);
+  await page.reload(); await expect(page.locator('#view-home')).toHaveClass(/active/);
 });

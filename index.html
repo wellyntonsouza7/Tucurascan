@@ -23,6 +23,7 @@
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 14 18H4.5A1.5 1.5 0 0 1 3 16.5zM15.5 10.5 21 7.5v9l-5.5-3"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 20h16"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M9 8V6a3 3 0 0 1 6 0v2h2.5A1.5 1.5 0 0 1 19 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-9A1.5 1.5 0 0 1 6.5 8zM9 14h6"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
   <symbol id="i-torch" viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 0 1 0 6"/></symbol>
@@ -32,35 +33,69 @@
 </defs></svg>
 
 <main id="app">
+  <!-- BOAS-VINDAS (primeira abertura) -->
+  <section id="view-welcome" class="view">
+    <span class="mark">Tucura<b>Scan</b></span>
+    <div class="w-tag" aria-hidden="true"><i></i><b id="w-num">0</b></div>
+    <div class="w-body"><h2>Filme os animais. O app conta.</h2><p>Gado, cavalos, carneiros e aves, com foto de cada um. Funciona sem internet e nada sai do seu celular.</p>
+      <label>Nome da fazenda<input id="w-farm" type="text" maxlength="40" placeholder="Opcional" autocomplete="off"></label>
+      <button class="btn" id="w-go">Começar</button></div>
+  </section>
+
   <!-- INÍCIO -->
   <section id="view-home" class="view active">
-    <header class="top"><span class="mark">Tucura<b>Scan</b></span><button class="ib" id="btn-settings" aria-label="Ajustes"><svg><use href="#i-gear"/></svg></button></header>
+    <header class="top"><span class="mark">Tucura<b>Scan</b></span><span class="farm" id="farm"></span></header>
+    <h1 class="sr">TucuraScan: contagem de gado por vídeo</h1>
     <button class="tag" id="home-tag">
       <span class="tag-hole" aria-hidden="true"></span>
       <span class="tag-top"><span id="tag-label">Pronto para contar</span><span id="tag-date"></span></span>
       <span class="tag-num" id="tag-num">000</span>
-      <span class="tag-foot" id="tag-foot">Filme os animais passando. O total aparece aqui.</span>
+      <span class="tag-foot" id="tag-foot"></span>
     </button>
-    <div class="cta">
-      <h1 class="sr">TucuraScan: contagem de gado por vídeo</h1>
-      <div class="pick"><span id="pick-l">O que vamos contar?</span><div class="seg" id="h-target"></div></div>
-      <button class="btn primary" id="btn-live"><svg><use href="#i-cam"/></svg>Contar ao vivo</button>
-      <button class="btn" id="btn-upload"><svg><use href="#i-up"/></svg>Enviar vídeo</button>
-      <input type="file" id="file-input" accept="video/*" hidden>
-    </div>
-    <p class="ai-state" id="ai-state" role="status"></p>
+    <div class="cta"><button class="btn primary" id="btn-new"><svg><use href="#i-cam"/></svg>Nova contagem</button></div>
+    <div class="cta duo"><button class="btn" id="btn-new-lot">Criar lote ou pasto</button><button class="btn" data-nav="history">Ver relatórios</button></div>
     <button class="install" id="btn-install" hidden><b>Instale no celular</b><span>Abre como aplicativo e conta sem internet</span></button>
-    <dl class="strip" id="strip" hidden><div><dt>Este mês</dt><dd id="s-month">0</dd></div><div><dt>Contagens</dt><dd id="s-n">0</dd></div><div><dt>Maior lote</dt><dd id="s-max">0</dd></div></dl>
-    <div id="recent-wrap" hidden><div class="h-row"><h2>Últimos lotes</h2><button class="link" data-nav="history">Ver todos</button></div><ul class="lots" id="recent"></ul></div>
+    <dl class="strip" id="strip" hidden><div><dt>Este mês</dt><dd id="s-month">0</dd></div><div><dt>Contagens</dt><dd id="s-n">0</dd></div><div><dt>Maior conta</dt><dd id="s-max">0</dd></div></dl>
+    <div id="recent-wrap" hidden><div class="h-row"><h2>Últimas contagens</h2><button class="link" data-nav="history">Ver todas</button></div><ul class="lots" id="recent"></ul></div>
     <button class="tipcard" id="btn-tips"><b>Como filmar para acertar a conta</b><span>Quatro cuidados que fazem diferença</span></button>
   </section>
 
-  <!-- HISTÓRICO -->
+  <!-- NOVA CONTAGEM -->
+  <section id="view-new" class="view">
+    <header class="top"><button class="ib" id="btn-new-back" aria-label="Voltar"><svg><use href="#i-back"/></svg></button></header>
+    <h2 class="page">Nova contagem</h2>
+    <div class="pick"><span>Lote ou pasto</span><div class="chips" id="n-groups" role="group" aria-label="Lote ou pasto"></div></div>
+    <div class="pick"><span id="pick-l">O que vamos contar?</span><div class="seg" id="h-target"></div></div>
+    <div class="ways"><button class="way main" id="btn-live"><svg><use href="#i-cam"/></svg><b>Contar ao vivo</b><span>Aponte a câmera para os animais passando</span></button>
+      <button class="way" id="btn-upload"><svg><use href="#i-up"/></svg><b>Enviar vídeo</b><span>Use um vídeo que já está no celular</span></button></div>
+    <input type="file" id="file-input" accept="video/*" hidden>
+    <p class="ai-state" id="ai-state" role="status"></p>
+  </section>
+
+  <!-- LOTES E PASTOS -->
+  <section id="view-groups" class="view">
+    <header class="top"><h2 class="page">Lotes e pastos</h2></header>
+    <button class="btn primary wide" id="btn-new-lot2">Criar lote ou pasto</button>
+    <ul class="groups" id="groups"></ul>
+    <p class="empty" id="groups-empty">Crie um lote ou pasto com o número de cabeças que deveria ter. O app avisa quando faltar ou sobrar animal.</p>
+  </section>
+
+  <!-- UM LOTE -->
+  <section id="view-group" class="view">
+    <header class="top"><button class="ib" id="btn-group-back" aria-label="Voltar"><svg><use href="#i-back"/></svg></button><button class="link" id="g-edit">Editar</button></header>
+    <h2 class="page" id="g-name"></h2><p class="muted" id="g-info"></p>
+    <div class="g-now"><div><span class="g-num" id="g-num">0</span><span id="g-when"></span></div><p id="g-diff"></p></div>
+    <button class="btn primary wide" id="g-count"><svg><use href="#i-cam"/></svg>Contar agora</button>
+    <h2>Relatórios</h2><div class="trend" id="g-trend"></div><ul class="lots" id="g-lots"></ul><p class="empty" id="g-empty">Nenhuma contagem ainda.</p>
+  </section>
+
+  <!-- RELATÓRIOS -->
   <section id="view-history" class="view">
-    <header class="top"><h2 class="page">Lotes</h2><button class="link" id="btn-csv-all">Baixar planilha</button></header>
+    <header class="top"><h2 class="page">Relatórios</h2><button class="link" id="btn-csv-all">Baixar planilha</button></header>
+    <div class="chips" id="h-filter" role="group" aria-label="Filtrar por lote"></div>
     <div class="trend" id="trend"></div>
     <ul class="lots" id="history"></ul>
-    <p class="empty" id="history-empty">Nenhum lote contado ainda. Toque no botão amarelo para começar.</p>
+    <p class="empty" id="history-empty">Nenhum relatório ainda. Toque no botão amarelo para contar.</p>
   </section>
 
   <!-- CÂMERA / ANÁLISE -->
@@ -85,7 +120,7 @@
     <header class="top"><button class="ib" id="btn-report-back" aria-label="Voltar"><svg><use href="#i-back"/></svg></button><span id="r-date" class="muted"></span><button class="ib" id="r-share-top" aria-label="Compartilhar"><svg><use href="#i-share"/></svg></button></header>
     <div class="tag big">
       <span class="tag-hole" aria-hidden="true"></span>
-      <span class="tag-top"><span>Total do lote</span><span id="r-dur"></span></span>
+      <span class="tag-top"><span>Total contado</span><span id="r-dur"></span></span>
       <span class="tag-num" id="r-total">0</span>
       <div class="tag-step"><button id="r-minus" aria-label="Tirar um">−</button><span id="r-adj">cabeças</span><button id="r-plus" aria-label="Somar um">+</button></div>
     </div>
@@ -102,11 +137,11 @@
     <h2>Dados do lote</h2>
     <div class="form"><label>Lote ou pasto<input id="r-lot" type="text" maxlength="50" list="lots-dl" placeholder="Lote 3, Pasto Sul"></label><datalist id="lots-dl"></datalist><label>Observação<input id="r-note" type="text" maxlength="140" placeholder="Embarque, vacina, comprador"></label></div>
     <div class="cta two"><button class="btn primary" id="r-share"><svg><use href="#i-share"/></svg>Enviar relatório</button><button class="btn" id="r-csv">Planilha</button><button class="btn" id="r-print">PDF</button></div>
-    <button class="link danger" id="r-delete">Apagar este lote</button>
+    <button class="link danger" id="r-delete">Apagar esta contagem</button>
   </section>
 </main>
 
-<nav class="nav" id="nav"><button data-nav="home" class="on"><svg><use href="#i-home"/></svg>Início</button><button class="nav-go" id="nav-go" aria-label="Contar ao vivo"><svg><use href="#i-cam"/></svg></button><button data-nav="history"><svg><use href="#i-list"/></svg>Lotes</button></nav>
+<nav class="nav" id="nav"><button data-nav="home" class="on"><svg><use href="#i-home"/></svg>Início</button><button data-nav="groups"><svg><use href="#i-tag"/></svg>Lotes</button><button class="nav-go" id="nav-go" aria-label="Nova contagem"><svg><use href="#i-cam"/></svg></button><button data-nav="history"><svg><use href="#i-list"/></svg>Relatórios</button><button id="btn-settings"><svg><use href="#i-gear"/></svg>Ajustes</button></nav>
 
 <dialog id="sheet" class="sheet"><div id="sheet-body"></div></dialog>
 <div id="toast" class="toast" role="status"></div>
