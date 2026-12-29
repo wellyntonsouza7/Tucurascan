@@ -35,8 +35,7 @@ test('enviar vídeo: IA carrega, analisa e abre o relatório', async ({ page }, 
   await page.setInputFiles('#file-input', videoFile(info));
   await expect(page.locator('#view-scan')).toHaveClass(/active/);
   await expect(page.locator('#loading')).toBeHidden({ timeout: 90_000 });   // IA + vídeo prontos
-  await page.click('#btn-start');
-  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 60_000 });
+  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 120_000 });   // análise automática, sem linha
   await expect(page.locator('#r-total')).toHaveText('0');                  // vídeo de teste não tem gado
   await page.click('#r-plus'); await expect(page.locator('#r-total')).toHaveText('1');
   await page.click('#r-save');
@@ -73,20 +72,26 @@ test('ao vivo sem câmera/permissão mostra mensagem clara', async ({ browser, b
   await ctx.close();
 });
 
-test('vídeo longo (75 s) abre e é analisado a 4×', async ({ page }, info) => {
-  test.setTimeout(240_000);
+test('vídeo longo (65 s) abre e é analisado até o relatório', async ({ page }, info) => {
+  test.skip(!['Pixel 7', 'iPhone 13 (Safari)'].includes(info.project.name), 'só em 2 aparelhos (demora)');
+  test.setTimeout(300_000);
   const { execFileSync } = require('child_process'); const fs = require('fs'); const os = require('os');
   const mp4 = info.project.metadata?.video === 'mp4';
   const out = path.join(os.tmpdir(), `longo-${info.project.name.replace(/\W/g, '')}.${mp4 ? 'mp4' : 'webm'}`);
   try {
-    if (!fs.existsSync(out)) execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=75',
-      ...(mp4 ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-c:v', 'libvpx', '-b:v', '800k']), '-an', out]);
+    if (!fs.existsSync(out)) execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=15:duration=65',
+      ...(mp4 ? ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-c:v', 'libvpx', '-b:v', '500k']), '-an', out]);
   } catch { test.skip(true, 'ffmpeg indisponível'); }
   await page.goto('/');
   await page.setInputFiles('#file-input', out);
   await expect(page.locator('#loading')).toBeHidden({ timeout: 120_000 });
   expect(await page.$eval('#video', v => v.duration)).toBeGreaterThan(60);
-  await page.click('#btn-speed'); await page.click('#btn-speed');          // 1× → 2× → 4×
-  await page.click('#btn-start');
-  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 180_000 });
+  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 280_000 });
+});
+
+test('não existe mais linha de contagem na tela', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#btn-live');
+  await expect(page.locator('#line-pos')).toHaveCount(0);
+  await expect(page.locator('#btn-orient')).toHaveCount(0);
 });

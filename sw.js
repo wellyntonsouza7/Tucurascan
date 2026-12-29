@@ -1,5 +1,5 @@
-const V = 'tucurascan-v5';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'tracker.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'vendor/tf.min.js', 'vendor/coco-ssd.min.js'];
+const V = 'tucurascan-v6';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'tracker.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'detector.js', 'vendor/ort/ort.wasm.min.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
 // Arquivos do app: rede primeiro (sempre a versão nova), cache se estiver offline.
@@ -7,7 +7,7 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Pro
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const own = new URL(e.request.url).origin === location.origin;
-  const heavy = !own || /\/vendor\//.test(e.request.url);
+  const heavy = !own || /\/(vendor|models)\//.test(e.request.url);
   e.respondWith(caches.open(V).then(async c => {
     const hit = await c.match(e.request);
     if (heavy && hit) return hit;
