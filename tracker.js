@@ -27,18 +27,18 @@
     return { dx: (bx + sub(cost(bx - 1, by), c0, cost(bx + 1, by))) / w, dy: (by + sub(cost(bx, by - 1), c0, cost(bx, by + 1))) / w };
   }
 
-  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200, free: 0.8, herd: 20000 };
+  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200, free: 0.8, herd: 20000, whole: 3, feet: 0.6, slim: 1.9 };
   // quanto da caixa b está em cima de animais já contados
   const cover = (b, B) => { let n = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) { const x = b.x + (i + .5) / 10 * b.w, y = b.y + (j + .5) / 10 * b.h; for (const u of B) if (x > u.x && x < u.x + u.w && y > u.y && y < u.y + u.h) { n++; break; } } return n / 100; };
 
   class HerdCounter {
     constructor(o = {}) { this.o = { ...DEFAULTS, ...o }; this.reset(); }
-    reset() { this.tracks = []; this.nextId = 1; this.count = 0; this.doubtful = 0; this.peak = 0; this.events = []; this.all = []; this.folks = []; this.cam = { x: 0, y: 0 }; this.visible = []; }
+    reset() { this.tracks = []; this.nextId = 1; this.count = 0; this.doubtful = 0; this.peak = 0; this.events = []; this.all = []; this.folks = []; this.gap = 200; this.at = null; this.cam = { x: 0, y: 0 }; this.visible = []; }
 
     /** dets: {x,y,w,h,score,rgb,cls} em fração do quadro. aspect = altura/largura. shift = estimateShift(). */
     update(dets, now, shift = { dx: 0, dy: 0 }, aspect = 1, people = []) {
       dets = dets.filter(d => !people.some(p => iou(p, d) > 0.42 || inter(p, d) / area(d) > 0.72));   // é a pessoa, não um animal
-      const o = this.o; this.cam.x -= shift.dx; this.cam.y -= shift.dy;
+      const o = this.o; if (this.at !== null) this.gap += (Math.min(1000, now - this.at) - this.gap) * 0.1; this.at = now; this.cam.x -= shift.dx; this.cam.y -= shift.dy;
       // a pessoa que a IA deixou de ver por um instante continua ali: não pode virar animal
       this.folks = this.folks.filter(f => now - f.t <= o.folk);
       const ghosts = this.folks.map(f => ({ x: f.x - this.cam.x, y: (f.y - this.cam.y) / aspect, w: f.w, h: f.h }));
@@ -48,6 +48,8 @@
         cut: d.x < 0.012 || d.x + d.w > 0.988 }));
       // pés tapados por outro animal mais à frente: a altura medida não vale
       for (const d of D) d.hid = D.some(e => e !== d && e.score > 0.3 && e.y + e.h > d.y + d.h * 1.04 && e.y < d.y + d.h && Math.min(e.x + e.w, d.x + d.w) - Math.max(e.x, d.x) > d.w * 0.35);
+      // corpo inteiro à vista: pés livres e altura de animal em pé (lombo no meio do bolo não passa)
+      for (const d of D) d.whole = d.w / d.h <= o.slim && !D.some(e => e !== d && e.score > 0.4 && e.y + e.h > d.y + d.h + 0.014 && e.y < d.y + d.h - 0.005 && (Math.min(e.x + e.w, d.x + d.w) - Math.max(e.x, d.x)) / d.w > o.feet);
       const used = new Set(), hit = new Set();
       const predict = t => { const dt = Math.min(1200, now - t.last); return { x: t.box.x + t.vx * dt, y: t.box.y + t.vy * dt, w: t.box.w, h: t.box.h }; };
       const assign = (cands, dis, gate) => {
@@ -85,6 +87,7 @@
         // muito achatado = lombo aparecendo atrás de outro, telhado, cocho... só conta se aparecer o corpo
         if (t.box.w / t.box.h > o.flat) continue;
         if (!t.loose) { if (!t.wait) t.wait = now; if (now - t.wait > 1500) { t.doubt = true; this.doubtful++; } continue; }
+        if ((t.whole || 0) < (this.gap > 260 ? Math.min(1, o.whole) : o.whole)) continue;            // nunca apareceu de corpo inteiro: é pedaço de quem já está no bolo
         if (t.score < o.sure) continue;                    // precisa ter aparecido com clareza ao menos uma vez
         // pedaço (cabeça, lombo no meio do bolo): bem menor que os animais já contados à mesma distância
         if (this.all.length >= 5) { const foot = t.box.y + t.box.h, hs = this.all.map(u => [Math.abs(u.foot - foot), u.tall]).sort((a, b) => a[0] - b[0]).slice(0, 9).map(v => v[1]).sort((a, b) => a - b); if (t.box.h < hs[hs.length >> 1] * o.piece) continue; }
@@ -101,7 +104,7 @@
       const dt = now - t.last;
       if (dt > 0 && dt < 1500) { const a = 0.35, k = v => Math.max(-6e-4, Math.min(6e-4, v)); t.vx = k(t.vx * (1 - a) + (d.x + d.w / 2 - t.box.x - t.box.w / 2) / dt * a); t.vy = k(t.vy * (1 - a) + (d.y + d.h / 2 - t.box.y - t.box.h / 2) / dt * a); }
       else if (dt >= 1500) t.vx = t.vy = 0;
-      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; t.score = Math.max(t.score, d.score); t.src = d.src; if (this.o.keep) (t.dets ||= []).push(d.src.o || d.src);
+      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; if (d.whole) t.whole = (t.whole || 0) + 1; t.score = Math.max(t.score, d.score); t.src = d.src; if (this.o.keep) (t.dets ||= []).push(d.src.o || d.src);
       if (d.rgb) t.rgb = t.rgb ? t.rgb.map((v, i) => v * 0.85 + d.rgb[i] * 0.15) : d.rgb.slice();
       // amostra de porte: pé e altura na imagem, só com o corpo inteiro visível
       if (!d.cut && !d.hid && d.w / d.h < 2 && d.w / d.h > 0.6 && t.samples.length < 12) t.samples.push([d.y + d.h, d.h]);   // primeiros instantes = antes de entrar no bolo; coordenada compensada da câmera

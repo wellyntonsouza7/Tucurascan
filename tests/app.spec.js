@@ -171,3 +171,15 @@ test('apagar contagens: escolher uma e depois todas', async ({ page }) => {
   await page.click('#btn-pick'); await page.click('#h-all'); await page.click('#h-del'); await page.click('#h-yes'); await expect(page.locator('#history li')).toHaveCount(0);
   await page.reload(); await expect(page.locator('#recent-wrap')).toBeHidden();
 });
+
+test('ajustes: não abre o teclado e fecha no X, puxando e tocando fora', async ({ page }) => {
+  await page.goto('/'); const dlg = page.locator('#sheet'), open = () => page.click('#btn-settings');
+  await open(); await expect(dlg).toBeVisible(); await expect(page.locator('#sheet-title')).toHaveText('Ajustes');
+  expect(await page.evaluate(() => document.activeElement.tagName)).not.toBe('INPUT');
+  await page.waitForTimeout(350); if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO });
+  await page.click('#sheet-x'); await expect(dlg).toBeHidden();
+  await open(); await page.waitForTimeout(350); const b = await page.locator('#sheet-top').boundingBox();
+  await page.mouse.move(b.x + 150, b.y + 12); await page.mouse.down(); await page.mouse.move(b.x + 150, b.y + 130, { steps: 5 }); await page.mouse.up(); await expect(dlg).toBeHidden();
+  await open(); await page.waitForTimeout(350); await page.mouse.click(150, 20); await expect(dlg).toBeHidden();
+  expect(await page.evaluate(() => [document.documentElement.classList.contains('locked'), getComputedStyle(document.querySelector('#btn-settings')).touchAction])).toEqual([false, 'manipulation']);
+});

@@ -59,3 +59,8 @@ test('pedaço de animal e aparição sem clareza não contam', () => {
   for (let f = 15; f < 30; f++) hc.update([...[0, 1, 2, 3, 4, 5].map(boi), { x: .3, y: .6, w: .05, h: .03, score: .9 }, { x: .6, y: .6, w: .13, h: .1, score: .5 }], f * 200);
   assert.strictEqual(hc.count, 6);
 });
+test('lombo com os pés tampados pelo bolo não conta; solto, conta', () => {
+  const run = foot => { const hc = new HerdCounter(); for (let f = 0; f < 30; f++) hc.update([{ x: .3, y: .5, w: .2, h: .15, score: .85, rgb: [200, 200, 200] }, { x: .31, y: foot, w: .17, h: .12, score: .8, rgb: [90, 60, 40] }], f * 200); return hc.count; };
+  assert.strictEqual(run(.42), 1);
+  assert.strictEqual(run(.2), 2);
+});

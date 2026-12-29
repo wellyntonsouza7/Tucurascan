@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '12';
+  const VERSION = '13';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -229,8 +229,15 @@
   $('r-delete').onclick = () => sheet('Apagar esta contagem?', b => { b.append(el('p', 'muted', 'O total e as fotos somem deste aparelho. Não dá para desfazer.')); const y = el('button', 'btn primary', 'Apagar contagem'); y.style.cssText = 'width:100%;margin-top:18px'; y.onclick = async () => { clearTimeout(saveT); await Store.del(lot.id); closeSheet(); show(backTo === 'new' ? 'home' : backTo); }; b.append(y); });
 
   /* ---------- folhas ---------- */
-  const dlg = $('sheet'); dlg.onclick = e => { if (e.target === dlg) closeSheet(); }; const closeSheet = () => dlg.close();
-  function sheet(title, build) { const b = $('sheet-body'); b.replaceChildren(el('h2', '', title)); build(b); if (!dlg.open) dlg.showModal(); b.scrollTop = 0; }
+  const dlg = $('sheet'); dlg.onclick = e => { if (e.target === dlg) closeSheet(); }; const closeSheet = () => { document.activeElement?.blur?.(); dlg.close(); };
+  dlg.onclose = () => { document.documentElement.classList.remove('locked'); dlg.style.transform = ''; };
+  $('sheet-x').onclick = closeSheet;
+  { // puxar a folha para baixo também fecha
+    const top = $('sheet-top'); let y0 = null, dy = 0; const end = () => { if (y0 === null) return; y0 = null; dlg.style.transition = 'transform .18s'; dlg.style.transform = ''; if (dy > 70) closeSheet(); dy = 0; };
+    top.onpointerdown = e => { if (e.target.closest('button')) return; y0 = e.clientY; dy = 0; dlg.style.transition = 'none'; top.setPointerCapture(e.pointerId); };
+    top.onpointermove = e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); dlg.style.transform = `translateY(${dy}px)`; }; top.onpointerup = top.onpointercancel = end;
+  }
+  function sheet(title, build) { const b = $('sheet-body'); b.replaceChildren(); $('sheet-title').textContent = title; build(b); document.documentElement.classList.add('locked'); if (!dlg.open) dlg.showModal(); if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur(); b.scrollTop = 0; }   // foco no título: campo de texto não pode abrir o teclado sozinho
   const seg = (opts, val, cb) => { const d = el('div', 'seg'); for (const [v, n] of opts) { const b = el('button', v === val ? 'on' : '', n); b.onclick = () => { [...d.children].forEach(c => c.classList.toggle('on', c === b)); cb(v); }; d.append(b); } return d; };
   function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) { const i = el('img', 'big-ph'); i.src = url(a.blob); i.alt = 'Foto do animal ' + a.n; b.append(i); } const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Ovino'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { a.off = !a.off; paintReport(); save(); closeSheet(); }; b.append(x); }); }
   function tips(then) { sheet('Para a conta sair certa', b => { const u = el('ul', 'steps'); for (const [t, d] of [['Filme uma passagem, não um bolo', 'Porteira, corredor ou carreador. Em fila a IA enxerga cada um.'], ['Fique parado e alto', 'Em cima da cerca ou da caminhonete, apontando um pouco para baixo.'], ['De lado e a uns 5 a 15 metros', 'O animal inteiro aparece, do focinho à cauda.'], ['Sol nas suas costas', 'Contra o sol o gado vira sombra e a IA perde animais.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } const g = el('button', 'btn primary', then ? 'Entendi, abrir câmera' : 'Entendi'); g.style.width = '100%'; g.id = 'tips-ok'; g.onclick = () => { Store.set({ seenTips: true }); closeSheet(); then?.(); }; b.append(u, g); }); }
