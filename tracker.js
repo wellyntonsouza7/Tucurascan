@@ -27,7 +27,9 @@
     return { dx: (bx + sub(cost(bx - 1, by), c0, cost(bx + 1, by))) / w, dy: (by + sub(cost(bx, by - 1), c0, cost(bx, by + 1))) / w };
   }
 
-  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200 };
+  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200, free: 0.8, herd: 20000 };
+  // quanto da caixa b está em cima de animais já contados
+  const cover = (b, B) => { let n = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) { const x = b.x + (i + .5) / 10 * b.w, y = b.y + (j + .5) / 10 * b.h; for (const u of B) if (x > u.x && x < u.x + u.w && y > u.y && y < u.y + u.h) { n++; break; } } return n / 100; };
 
   class HerdCounter {
     constructor(o = {}) { this.o = { ...DEFAULTS, ...o }; this.reset(); }
@@ -75,11 +77,14 @@
         this.tracks.push(t); hit.add(t); this._apply(t, d, now);
       }
       let added = [];
+      // animal novo aparece solto em algum momento; quem só existe em cima do bolo já contado, com a mesma cor, é recontagem
+      for (const t of hit) if (!t.counted && !t.loose) t.loose = cover(t.box, this.tracks.filter(u => u !== t && u.counted && now - u.last < o.herd && colorDist(t.rgb, u.rgb) < 0.35).map(u => u.box)) < o.free;
       for (const t of this.tracks) {
         if (t.counted || t.doubt || !hit.has(t) || t.hits < o.minHits || now - t.first < o.minAge) continue;
         if (o.accept && !o.accept(t)) continue;   // não é o tipo de animal que se quer contar
         // muito achatado = lombo aparecendo atrás de outro, telhado, cocho... só conta se aparecer o corpo
         if (t.box.w / t.box.h > o.flat) continue;
+        if (!t.loose) { if (!t.wait) t.wait = now; if (now - t.wait > 1500) { t.doubt = true; this.doubtful++; } continue; }
         if (t.score < o.sure) continue;                    // precisa ter aparecido com clareza ao menos uma vez
         // pedaço (cabeça, lombo no meio do bolo): bem menor que os animais já contados à mesma distância
         if (this.all.length >= 5) { const foot = t.box.y + t.box.h, hs = this.all.map(u => [Math.abs(u.foot - foot), u.tall]).sort((a, b) => a[0] - b[0]).slice(0, 9).map(v => v[1]).sort((a, b) => a - b); if (t.box.h < hs[hs.length >> 1] * o.piece) continue; }
