@@ -63,7 +63,7 @@ test('ao vivo: câmera abre e contagem inicia/finaliza', async ({ page }, info) 
   await expect(page.locator('#r-video')).toBeVisible();                    // vídeo filmado pode ser salvo
   await page.evaluate(() => { navigator.canShare = () => false; });
   const [d] = await Promise.all([page.waitForEvent('download'), page.click('#r-video-save')]);
-  expect(d.suggestedFilename()).toMatch(/\.(mp4|webm)$/); const saved = path.join(info.outputDir, d.suggestedFilename()); await d.saveAs(saved);
+  expect(d.suggestedFilename()).toMatch(/\.(mp4|webm)$/); const saved = path.join(require('os').tmpdir(), `ts-${process.pid}-${d.suggestedFilename()}`); await d.saveAs(saved);
   await page.click('#btn-report-back'); await page.setInputFiles('#file-input', saved);   // e abre de novo no app
   await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 90_000 });
 });
@@ -137,4 +137,11 @@ test('triagem do úbere separa vaca, boi e bezerro', async ({ page }) => {
   await page.click('#r-sort'); for (const t of ['Tem: vaca', 'Não tem: boi', 'É bezerro', 'Não dá para ver']) await page.locator('#sheet button', { hasText: t }).click();
   await expect(page.locator('#sheet')).toBeHidden();
   expect(await page.locator('#r-kinds .k').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()))).toEqual(['Vacas 1', 'Bois 1', 'Bezerros 1', 'Gado adulto 1', 'Pelo claro 4']);
+});
+
+test('vídeo que para de tocar no meio ainda chega ao relatório', async ({ page }, info) => {
+  await page.goto('/');
+  await page.evaluate(() => { const v = document.querySelector('#video'); v.play = () => new Promise(() => { }); });   // celular em economia de energia: nunca toca
+  await page.setInputFiles('#file-input', videoFile(info));
+  await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 100_000 });
 });

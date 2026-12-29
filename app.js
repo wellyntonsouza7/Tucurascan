@@ -110,7 +110,7 @@
     run.on = true; AI.send({ type: 'reset', sid: run.sid, target: S().target }); AI.busy = false; run.next = 0; hint('Contando');
     run.rate = Math.max(.5, Math.min(3, (STEP * 1000) / Math.max(40, AI.ms * 1.25))); video.currentTime = 0; video.playbackRate = run.rate; run.wall = performance.now();
     video.onended = () => { if (run) { run.ended = true; pump(); } };
-    play(); watch(); run.guard = setTimeout(checkStall, 4000);
+    play(); watch(); run.seen = performance.now(); checkStall(run);
   }
   function play() { const p = video.play(); p?.catch(e => { if (run && e.name === 'NotAllowedError') seekMode(); }); }
   function watch() {
@@ -130,7 +130,8 @@
     const left = Math.max(0, Math.round((video.duration - video.currentTime) * (performance.now() - run.wall) / 1000 / Math.max(.5, video.currentTime))); if (video.currentTime > 2) hint(left > 1 ? `Contando, faltam ${left} s` : 'Fechando a conta');
   }
   // plano B (modo de pouca energia do iPhone não deixa o vídeo tocar): avança quadro a quadro
-  function checkStall() { if (run?.mode === 'file' && run.on && !run.seen) seekMode(); }
+  // vigia: 5 s sem analisar nenhum quadro (com a tela aberta) = segue por este modo
+  function checkStall(me) { if (run !== me || !me.on || me.seek) return; const n = performance.now(); if (document.hidden || AI.busy) me.seen = n; else if (n - me.seen > 5000) return seekMode(); setTimeout(checkStall, 1000, me); }
   async function seekMode() {
     if (!run || run.seek) return; const me = run; me.seek = true; video.pause();
     for (let t = me.next; t < video.duration && run === me && !me.finishing; t += STEP) {
@@ -223,7 +224,7 @@
   $('r-lot').oninput = e => { lot.lot = e.target.value; save(); }; $('r-note').oninput = e => { lot.note = e.target.value; save(); };
   const doShare = async () => { const b = await Report.card(lot, S().farm); if (await Report.share(b, 'contagem.png', `${Store.total(lot)} cabeças${lot.lot ? ' - ' + lot.lot : ''}`)) toast('Imagem baixada'); };
   $('r-share').onclick = $('r-share-top').onclick = doShare; $('r-csv').onclick = () => Report.share(Report.lotCSV(lot), 'lote.csv'); $('r-print').onclick = () => print(); $('btn-csv-all').onclick = async () => Report.share(Report.allCSV(await Store.all()), 'lotes.csv');
-  $('btn-report-back').onclick = () => { clearTimeout(saveT); Store.save(lot).catch(() => { }).then(() => show('home')); };
+  $('btn-report-back').onclick = () => { clearTimeout(saveT); Store.save(lot).catch(() => { }).then(() => { if (view === 'home') renderLots(); }); show('home'); };
   $('r-delete').onclick = () => sheet('Apagar este lote?', b => { b.append(el('p', 'muted', 'O total e as fotos somem deste aparelho. Não dá para desfazer.')); const y = el('button', 'btn primary', 'Apagar lote'); y.style.cssText = 'width:100%;margin-top:18px'; y.onclick = async () => { clearTimeout(saveT); await Store.del(lot.id); closeSheet(); show('home'); }; b.append(y); });
 
   /* ---------- folhas ---------- */
