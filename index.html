@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0f1a14">
+<meta name="description" content="TucuraScan — contagem de rebanho com inteligência artificial.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>TucuraScan — Contagem de rebanho com IA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ HOME ============ -->
+  <section id="view-home" class="view active">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/icon.svg" alt="" width="36" height="36">
+        <span>Tucura<b>Scan</b></span>
+      </div>
+      <button class="chip" id="btn-install" hidden>Instalar app</button>
+    </header>
+
+    <div class="hero">
+      <p class="eyebrow">Contagem de rebanho com IA</p>
+      <h1>Filme o gado.<br><em>A gente conta.</em></h1>
+      <p class="lead">Aponte a câmera para a porteira ou suba um vídeo. A inteligência artificial identifica cada animal e entrega o relatório na hora.</p>
+    </div>
+
+    <div class="actions">
+      <button class="card-btn primary" id="btn-live">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h2l1.2-1.6A1 1 0 0 1 10 3h4a1 1 0 0 1 .8.4L16 5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12" r="3.6"/></svg></span>
+        <span class="t"><strong>Contar ao vivo</strong><small>Use a câmera do celular</small></span>
+        <span class="arrow">›</span>
+      </button>
+      <button class="card-btn" id="btn-upload">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg></span>
+        <span class="t"><strong>Enviar vídeo</strong><small>Do álbum do celular</small></span>
+        <span class="arrow">›</span>
+      </button>
+      <input type="file" id="file-input" accept="video/*" hidden>
+    </div>
+
+    <div class="section-head">
+      <h2>Contagens recentes</h2>
+      <button class="link" id="btn-clear" hidden>Limpar</button>
+    </div>
+    <ul id="history" class="history"></ul>
+    <p id="history-empty" class="empty">Nenhuma contagem ainda. Faça a primeira!</p>
+
+    <footer class="foot">Funciona direto no navegador · Seus vídeos não saem do aparelho</footer>
+  </section>
+
+  <!-- ============ SCAN ============ -->
+  <section id="view-scan" class="view">
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+
+      <div class="hud-top">
+        <button class="round" id="btn-back" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <div class="counter" aria-live="polite">
+          <span class="num" id="count">0</span>
+          <span class="lbl">cabeças</span>
+        </div>
+        <div class="status" id="status"><i></i><span id="status-text">Pronto</span></div>
+      </div>
+
+      <div id="loading" class="loading" hidden>
+        <div class="spinner"></div>
+        <p id="loading-text">Carregando IA…</p>
+        <div class="bar"><div id="loading-bar"></div></div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="tools">
+          <label class="tool">
+            <span>Linha de contagem</span>
+            <input type="range" id="line-pos" min="15" max="85" value="50">
+          </label>
+          <button class="chip" id="btn-orient">Horizontal ↔</button>
+          <button class="chip" id="btn-speed" hidden>1×</button>
+        </div>
+        <div class="controls">
+          <button class="round big rec" id="btn-start"><span></span></button>
+        </div>
+        <p class="hint" id="hint">Posicione a linha por onde o gado vai passar e toque para começar.</p>
+        <div class="progress" id="progress" hidden><div id="progress-bar"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ REPORT ============ -->
+  <section id="view-report" class="view">
+    <header class="topbar">
+      <button class="round" id="btn-report-back" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="brand"><span>Relatório</span></div>
+      <span style="width:44px"></span>
+    </header>
+
+    <div class="report-hero">
+      <p class="eyebrow">Total contado</p>
+      <div class="big-num" id="r-total">0</div>
+      <p class="muted" id="r-date"></p>
+    </div>
+
+    <img id="r-snap" class="snap" alt="Último quadro analisado">
+
+    <div class="stats">
+      <div><b id="r-dur">—</b><span>Duração</span></div>
+      <div><b id="r-peak">—</b><span>Máx. no quadro</span></div>
+      <div><b id="r-conf">—</b><span>Confiança</span></div>
+    </div>
+
+    <div class="panel">
+      <h3>Ritmo de passagem</h3>
+      <svg id="r-chart" viewBox="0 0 320 90" preserveAspectRatio="none"></svg>
+      <p class="muted small">Cabeças contadas ao longo do tempo</p>
+    </div>
+
+    <div class="panel adjust">
+      <h3>Ajuste manual</h3>
+      <p class="muted small">Se a IA errou, corrija o total antes de salvar.</p>
+      <div class="stepper">
+        <button class="round" id="r-minus" aria-label="Menos um">−</button>
+        <input id="r-edit" type="number" min="0" inputmode="numeric">
+        <button class="round" id="r-plus" aria-label="Mais um">+</button>
+      </div>
+      <input id="r-note" class="note" type="text" placeholder="Anotação (ex.: Lote 3, Pasto Sul)" maxlength="60">
+    </div>
+
+    <div class="actions row">
+      <button class="card-btn primary" id="r-save">Salvar</button>
+      <button class="card-btn" id="r-share">Compartilhar</button>
+    </div>
+    <button class="link center" id="r-new">Nova contagem</button>
+  </section>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script src="vendor/tf.min.js"></script>
+<script src="vendor/coco-ssd.min.js"></script>
+<script src="tracker.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
