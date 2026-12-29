@@ -81,3 +81,11 @@ test('aprendizado: respostas mudam quais fotos são apontadas, e ensinar de novo
   m = Learn.teach(m, t); m = Learn.teach(m, t);
   assert.strictEqual(m.lots.length, 1); assert.strictEqual(m.samples.length, 12); assert.ok(p(par) < antes - .2);
 });
+
+test('etiqueta: quem some e reaparece não soma nem mostra o número de novo', () => {
+  const hc = new HerdCounter(), b = { x: .4, y: .4, w: .2, h: .15, score: .9, rgb: [200, 200, 200] }; let now = 0;
+  for (let f = 0; f < 10; f++, now += 200) hc.update([b], now); assert.ok(hc.visible[0].counted && !hc.visible[0].back);
+  for (let f = 0; f < 10; f++, now += 200) hc.update([], now);
+  for (let f = 0; f < 5; f++, now += 200) hc.update([{ ...b, x: .45 }], now);
+  assert.strictEqual(hc.count, 1); assert.strictEqual(hc.visible[0].back, true);
+});

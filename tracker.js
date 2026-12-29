@@ -69,11 +69,13 @@
       assign(active, hi, gateA);
       assign(active, lo, (t, p, d) => { const q = near(t, p, d); return q.v > 0.35 ? 1 + q.v - q.c : 0; });
       // reencontro: animal contado que tinha sumido
+      // (vale para não somar de novo; mas "parecido e perto" não é certeza de ser o mesmo, então ele não mostra mais o número)
       const lost = this.tracks.filter(t => t.counted && now - t.last > o.active);
       assign(lost, hi, (t, p, d) => {
         const q = near(t, t.box, d), dt = (now - t.last) / 1000, reach = Math.min(o.reachMax, o.reach + o.reachGrow * dt);
         return q.dist < reach && q.r > (d.cut || t.cut ? 0.12 : 0.3) && q.c < o.colorMax ? 2 - q.dist / reach - q.c * 2 + q.r * 0.3 : 0;
       });
+      for (const t of lost) if (hit.has(t)) t.back = true;
       for (const i of hi) if (!used.has(i)) {
         const d = D[i]; const t = { id: 0, tmp: this.nextId++, box: d, vx: 0, vy: 0, hits: 0, first: now, last: now, counted: false, score: 0, rgb: null, cls: null, samples: [] };
         this.tracks.push(t); hit.add(t); this._apply(t, d, now);
@@ -102,6 +104,8 @@
     }
     _apply(t, d, now) {
       const dt = now - t.last;
+      // etiqueta só continua com quem foi seguido sem perda e sem pulo; na dúvida, o número não aparece mais
+      if (t.counted && !t.back && (dt > this.gap * 2.5 || iou({ ...t.box, x: t.box.x + t.vx * dt, y: t.box.y + t.vy * dt }, d) < 0.3)) t.back = true;
       if (dt > 0 && dt < 1500) { const a = 0.35, k = v => Math.max(-6e-4, Math.min(6e-4, v)); t.vx = k(t.vx * (1 - a) + (d.x + d.w / 2 - t.box.x - t.box.w / 2) / dt * a); t.vy = k(t.vy * (1 - a) + (d.y + d.h / 2 - t.box.y - t.box.h / 2) / dt * a); }
       else if (dt >= 1500) t.vx = t.vy = 0;
       t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; if (d.whole) t.whole = (t.whole || 0) + 1; t.score = Math.max(t.score, d.score); t.src = d.src; if (this.o.keep) (t.dets ||= []).push(d.src.o || d.src);

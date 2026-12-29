@@ -111,7 +111,7 @@ async function frame({ bmp: photo, t }) {
   photo.close(); const ms = performance.now() - t0; msAvg = msAvg * .9 + ms * .1;
   postMessage({ type: 'result', sid, t, ms, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, inFrame: strong.length,
     added: added.map(a => a.id), people: ppl, lum: lum / gray.length, move: Math.hypot(shift.dx, shift.dy),
-    tracks: vis.map(v => ({ key: v.tmp, id: v.id, counted: v.counted, x: v.src.x, y: v.src.y, w: v.src.w, h: v.src.h, vx: v.vx, vy: v.vy / aspect })) });
+    tracks: vis.map(v => ({ key: v.tmp, id: v.id, counted: v.counted, back: !!v.back, x: v.src.x, y: v.src.y, w: v.src.w, h: v.src.h, vx: v.vx, vy: v.vy / aspect })) });
 }
 
 async function finish() {
