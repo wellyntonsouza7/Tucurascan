@@ -98,3 +98,23 @@ test('foto: bezerro que a IA perdeu naquele instante, mas já contado, aparece c
   assert.strictEqual(Learn.features([A, B], log, [], W)[0][0], 0);      // a caixa solta é o bezerro 2: não há dúvida
   assert.ok(Learn.features([A], log, [])[0][0] > 0);                    // sem o 2 contado, há
 });
+
+const Bicho = require('../species.js');
+const op = o => Bicho.NAMES.map(n => o[n] ?? .02);
+test('bicho: carneiro que o detector chama de vaca sai como carneiro, e o lote ajuda no duvidoso', () => {
+  const P = [op({ ovino: .8 }), op({ ovino: .7, caprino: .2 }), op({ ovino: .6, bovino: .3 }), op({ ovino: .38, caprino: .42 }), null];
+  const R = Bicho.decide(P, [false, false, false, false, false]); assert.deepStrictEqual(R.slice(0, 4).map(r => r.species), Array(4).fill('ovino')); assert.strictEqual(R[4], null);
+});
+test('bicho: lote misturado não vira tudo igual', () => {
+  const R = Bicho.decide([op({ bovino: .9 }), op({ bovino: .9 }), op({ equino: .9 })], [false, false, false]); assert.deepStrictEqual(R.map(r => r.species), ['bovino', 'bovino', 'equino']);
+});
+test('bicho: galo, galinha e pintinho; na dúvida fica sem marcar', () => {
+  const R = Bicho.decide([op({ galo: .9 }), op({ galinha: .8 }), op({ pinto: .8 }), op({ galo: .4, galinha: .42 })], [true, true, true, true]); assert.deepStrictEqual(R.map(r => r.cat), ['galo', 'galinha', 'pinto', null]);
+});
+test('bicho: a escolha da pessoa manda', () => { assert.strictEqual(Bicho.decide([op({ bovino: .9 })], [false], 'ovino')[0].species, 'ovino'); });
+
+test('filhote: foto e tamanho juntos; vaca pequena no bolo não vira bezerro', () => {
+  const k = { species: 'bovino', size: 'bezerro', known: true };
+  assert.strictEqual(Bicho.young({ ...k, ratio: .81 }, .52), 'bezerro'); assert.strictEqual(Bicho.young({ ...k, ratio: .75 }, .27), 'adulto'); assert.strictEqual(Bicho.young({ ...k, ratio: 1 }, .6), 'adulto');
+  assert.strictEqual(Bicho.young({ ...k, species: 'ovino', ratio: 1, known: false }, .95), 'filhote'); assert.strictEqual(Bicho.young({ ...k, ratio: .5 }, null), 'bezerro');
+});

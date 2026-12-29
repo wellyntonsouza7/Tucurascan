@@ -27,7 +27,7 @@
     return { dx: (bx + sub(cost(bx - 1, by), c0, cost(bx + 1, by))) / w, dy: (by + sub(cost(bx, by - 1), c0, cost(bx, by + 1))) / w };
   }
 
-  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200, free: 0.8, herd: 20000, whole: 3, feet: 0.6, slim: 1.9 };
+  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.2, crowd: 0.75, flat: 2.2, sure: 0.6, piece: 0.55, folk: 1200, free: 0.8, herd: 20000, whole: 3, feet: 0.6, slim: 1.9, few: 6, apart: 3, step: 1.6, blink: 3000 };
   // quanto da caixa b está em cima de animais já contados
   const cover = (b, B) => { let n = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) { const x = b.x + (i + .5) / 10 * b.w, y = b.y + (j + .5) / 10 * b.h; for (const u of B) if (x > u.x && x < u.x + u.w && y > u.y && y < u.y + u.h) { n++; break; } } return n / 100; };
 
@@ -50,6 +50,8 @@
       for (const d of D) d.hid = D.some(e => e !== d && e.score > 0.3 && e.y + e.h > d.y + d.h * 1.04 && e.y < d.y + d.h && Math.min(e.x + e.w, d.x + d.w) - Math.max(e.x, d.x) > d.w * 0.35);
       // corpo inteiro à vista: pés livres e altura de animal em pé (lombo no meio do bolo não passa)
       for (const d of D) d.whole = d.w / d.h <= o.slim && !D.some(e => e !== d && e.score > 0.4 && e.y + e.h > d.y + d.h + 0.014 && e.y < d.y + d.h - 0.005 && (Math.min(e.x + e.w, d.x + d.w) - Math.max(e.x, d.x)) / d.w > o.feet);
+      // separado: não está dentro da caixa de outro, nem quase em cima dela
+      for (const d of D) d.apart = !D.some(e => e !== d && e.score > 0.3 && (area(e) > area(d) && inter(e, d) / area(d) > o.crowd || iou(e, d) > 0.5));
       const used = new Set(), hit = new Set();
       const predict = t => { const dt = Math.min(1200, now - t.last); return { x: t.box.x + t.vx * dt, y: t.box.y + t.vy * dt, w: t.box.w, h: t.box.h }; };
       const assign = (cands, dis, gate) => {
@@ -77,7 +79,7 @@
       });
       for (const t of lost) if (hit.has(t)) t.back = true;
       for (const i of hi) if (!used.has(i)) {
-        const d = D[i]; const t = { id: 0, tmp: this.nextId++, box: d, vx: 0, vy: 0, hits: 0, first: now, last: now, counted: false, score: 0, rgb: null, cls: null, samples: [] };
+        const d = D[i]; const t = { id: 0, tmp: this.nextId++, box: d, vx: 0, vy: 0, hits: 0, first: now, last: now, counted: false, score: 0, rgb: null, cls: null, samples: [], born: d };
         this.tracks.push(t); hit.add(t); this._apply(t, d, now);
       }
       let added = [];
@@ -96,9 +98,14 @@
         // nasceu "dentro" de um animal já contado? provavelmente é parte dele / do bolo: dúvida, não conta
         const inside = this.tracks.some(u => u.counted && now - u.last < 1500 && inter(u.box, t.box) / area(t.box) > o.crowd && inter(u.box, t.box) / area(u.box) > 0.25);
         if (inside) { if (!t.wait) t.wait = now; if (now - t.wait < 1500) continue; t.doubt = true; this.doubtful++; continue; }
+        // poucos animais na tela: quem só aparece dentro da caixa de outro é pedaço dele
+        if (this.peak <= o.few && this.count && ((t.apart || 0) < o.apart || t.apart < t.hits * 0.6)) continue;
+        // poucos animais na tela: se um já contado acabou de sumir ao lado de onde este surgiu, e é parecido, é ele que andou
+        const same = this.peak > o.few ? null : this.tracks.filter(u => u !== t && u.counted && !u.cut && now - u.last > o.active && t.first > u.last && t.first - u.last < o.blink && !t.born.cut).map(u => { const q = near(u, u.box, t.born); return [q.dist, q, u]; }).filter(([, q]) => q.dist < o.step && q.r > 0.4 && q.c < 0.12).sort((a, b) => a[0] - b[0])[0]?.[2];
+        if (same) { Object.assign(same, { box: t.box, vx: t.vx, vy: t.vy, cut: t.cut, last: t.last, src: t.src, back: true, hits: same.hits + t.hits }); if (t.dets) same.dets.push(...t.dets); if (t.cls && same.cls) same.cls = same.cls.map((v, i) => v + t.cls[i]); t.gone = true; hit.delete(t); hit.add(same); continue; }
         t.counted = true; t.id = ++this.count; t.countedAt = now; t.foot = t.box.y + t.box.h; t.tall = t.box.h; this.all.push(t); this.events.push({ t: now, id: t.id }); added.push(t);
       }
-      this.tracks = this.tracks.filter(t => now - t.last <= (t.counted ? o.memory : o.active));
+      this.tracks = this.tracks.filter(t => !t.gone && now - t.last <= (t.counted ? o.memory : o.active));
       this.visible = [...hit]; this.peak = Math.max(this.peak, hi.length);
       return added;
     }
@@ -108,7 +115,7 @@
       if (t.counted && !t.back && (dt > this.gap * 2.5 || iou({ ...t.box, x: t.box.x + t.vx * dt, y: t.box.y + t.vy * dt }, d) < 0.3)) t.back = true;
       if (dt > 0 && dt < 1500) { const a = 0.35, k = v => Math.max(-6e-4, Math.min(6e-4, v)); t.vx = k(t.vx * (1 - a) + (d.x + d.w / 2 - t.box.x - t.box.w / 2) / dt * a); t.vy = k(t.vy * (1 - a) + (d.y + d.h / 2 - t.box.y - t.box.h / 2) / dt * a); }
       else if (dt >= 1500) t.vx = t.vy = 0;
-      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; if (d.whole) t.whole = (t.whole || 0) + 1; t.score = Math.max(t.score, d.score); t.src = d.src; if (this.o.keep) (t.dets ||= []).push(d.src.o || d.src);
+      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; if (d.whole) t.whole = (t.whole || 0) + 1; if (d.apart) t.apart = (t.apart || 0) + 1; t.score = Math.max(t.score, d.score); t.src = d.src; if (this.o.keep) (t.dets ||= []).push(d.src.o || d.src);
       if (d.rgb) t.rgb = t.rgb ? t.rgb.map((v, i) => v * 0.85 + d.rgb[i] * 0.15) : d.rgb.slice();
       // amostra de porte: pé e altura na imagem, só com o corpo inteiro visível
       if (!d.cut && !d.hid && d.w / d.h < 2 && d.w / d.h > 0.6 && t.samples.length < 12) t.samples.push([d.y + d.h, d.h]);   // primeiros instantes = antes de entrar no bolo; coordenada compensada da câmera

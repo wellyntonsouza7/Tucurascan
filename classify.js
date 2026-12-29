@@ -19,7 +19,7 @@
     return best !== 'bovino' && v[best] > v.bovino * 1.6 ? best : 'bovino';   // na dúvida, bovino
   }
   /** tracks: [{samples:[[pe,altura]], cls, rgb}] -> [{species, size, coat}] */
-  function classify(tracks) {
+  function classify(tracks, kinds) {
     const pts = tracks.map(t => { const top = (t.samples || []).slice(0, 12); return top.length ? [median(top.map(p => p[0])), high(top.map(p => p[1]))] : null; });
     const ok = pts.filter(Boolean); let slope = 0, icpt = ok.length ? median(ok.map(p => p[1])) : 1;
     if (ok.length >= 8) {
@@ -27,7 +27,7 @@
       slope = Math.max(0, median(sl)); const res = ok.map(p => p[1] - slope * p[0]).sort((a, b) => a - b); icpt = res[Math.floor(res.length * 0.6)];
     }
     return tracks.map((t, i) => { const p = pts[i], ref = p ? Math.max(0.01, icpt + slope * p[0]) : 1, ratio = p ? p[1] / ref : 1;
-      const sp = species(t.cls); return { species: sp, known: !!p && (t.samples || []).length >= 4 && ok.length >= 5, size: sp === 'bovino' && ok.length >= 5 && (t.samples || []).length >= 4 && ratio < 0.8 ? 'bezerro' : 'adulto', coat: coat(t.rgb0 || t.rgb), ratio }; });
+      const sp = kinds?.[i]?.species || species(t.cls); return { species: sp, known: !!p && (t.samples || []).length >= 4 && ok.length >= 5, size: sp === 'bovino' && ok.length >= 5 && (t.samples || []).length >= 4 && ratio < 0.8 ? 'bezerro' : 'adulto', coat: coat(t.rgb0 || t.rgb), ratio }; });
   }
   const api = { classify, coat, species };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else Object.assign(root, api);

@@ -1,6 +1,6 @@
 /* IA em segundo plano: detecta, rastreia, conta e fotografa cada animal, sem travar a tela.
    Modelo: YOLOX-tiny (Apache-2.0), no próprio aparelho. Nada é enviado para fora. */
-importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js', 'learn.js');
+importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js', 'learn.js', 'species.js');
 
 const S = 416, STEP_FULL = 25;
 let session, input, counter, prevGray, band, sinceSeen, frames, msAvg = 0, chain = Promise.resolve();
@@ -9,13 +9,13 @@ const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadF
 const buf = new Float32Array(3 * S * S);
 let stats, sid = 0, target = 'auto', sawBig = false, tuned = {}, soloMs = 0, twoTiles = true;   // twoTiles: decidido uma vez por contagem, para não mudar de método no meio
 const kind = d => species(d.cls || null);
-/** Que animal entra na conta. No automático valem gado, cavalo, carneiro e aves; cão e gato nunca.
+/** Que animal entra na conta. Se a pessoa escolheu o bicho, vale a escolha dela (o detector chama ovelha de vaca).  No automático valem gado, cavalo, carneiro e aves; cão e gato nunca.
     Ave no meio do gado (garça, por exemplo) não conta no automático. */
-const makeOpts = () => { let big = false; return { ...tuned, accept: t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return k === target; if (k === 'ave') return !big; sawBig = big = true; return true; } }; };
+const makeOpts = () => { let big = false; return { ...tuned, accept: t => { const k = kind(t); if (k === 'cao' || k === 'gato') return false; if (target !== 'auto') return (k === 'ave') === (target === 'ave'); if (k === 'ave') return !big; sawBig = big = true; return true; } }; };
 let log = [];
 
 function reset() {
-  counter = new HerdCounter({ ...makeOpts(), keep: true }); sawBig = false; log = []; prevGray = null; band = null; sinceSeen = 0; frames = 0; 
+  views = new Map(); counter = new HerdCounter({ ...makeOpts(), keep: true }); sawBig = false; log = []; prevGray = null; band = null; sinceSeen = 0; frames = 0; 
   stats = { n: 0, lum: 0, move: 0, crowd: 0, tiny: 0, withAnimals: 0 };
 }
 
@@ -34,6 +34,34 @@ async function init() {
   input = session.inputNames[0];
   await infer(); const t = performance.now(); await infer(); soloMs = msAvg = performance.now() - t;
   reset(); postMessage({ type: 'ready', threads, ms: Math.round(msAvg) });
+  // o modelo que diz qual bicho é baixa por fora; só entra na fila quando já chegou
+  kindBytes = fetch('models/bichos.onnx').then(r => { if (!r.ok) throw new Error('bichos ' + r.status); return r.arrayBuffer(); }).catch(e => { console.warn(e); return null; });
+  kindBytes.then(b => { if (b) chain = chain.then(() => openKind(b, threads)).catch(e => console.warn(e)); });
+}
+let kinder = null, kindBytes = null, views = new Map();
+async function openKind(b, threads = ort.env.wasm.numThreads) { if (!kinder && b) kinder = await create(b, threads); }
+const kc = new OffscreenCanvas(224, 224), kx = kc.getContext('2d', { willReadFrequently: true });
+/** Opinião do classificador sobre a foto de um animal: probabilidade de cada bicho. */
+async function look(blob) {
+  const im = await createImageBitmap(blob); kx.imageSmoothingQuality = 'high'; kx.drawImage(im, 0, 0, 224, 224); im.close();
+  const d = kx.getImageData(0, 0, 224, 224).data, P = 224 * 224, x = new Float32Array(3 * P), M = [.485, .456, .406], D = [.229, .224, .225];
+  for (let i = 0; i < P; i++) for (let c = 0; c < 3; c++) x[c * P + i] = (d[i * 4 + c] / 255 - M[c]) / D[c];
+  const r = await kinder.run({ [kinder.inputNames[0]]: new ort.Tensor('float32', x, [1, 3, 224, 224]) }); return Array.from(r[kinder.outputNames[0]].data);
+}
+async function judge(d) { if (!views.has(d)) views.set(d, await look(d.pic.blob)); return views.get(d); }
+/** Durante a contagem: olha um animal novo por quadro, só para já dizer na tela que bicho é. */
+async function glance() {
+  if (!kinder || views.size > 12) return null; const t = counter.all.find(t => !t.seen && t.dets.some(d => d.pic)); if (!t) return null;
+  t.seen = Bicho.merge([await judge(t.dets.findLast(d => d.pic))]); const T = counter.all.filter(t => t.seen), R = Bicho.decide(T.map(t => t.seen), T.map(t => kind(t) === 'ave'), target), n = {}; for (const r of R) n[r.species] = (n[r.species] || 0) + 1;
+  return Object.keys(n).sort((a, b) => n[b] - n[a])[0];
+}
+async function whatKinds(T) {
+  if (!kinder && kindBytes && T.length) {   // contagem acabou antes de o modelo chegar: espera um pouco; se não vier, fica o palpite do detector
+    postMessage({ type: 'closing', sid, wait: true }); try { await openKind(await Promise.race([kindBytes, new Promise(r => setTimeout(r, 40000))])); } catch (e) { console.warn(e); }
+  }
+  const per = T.length <= 15 ? 3 : T.length <= 60 ? 2 : 1, P = [], Y = [];
+  for (const [i, t] of T.entries()) { const S = kinder ? t.dets.filter(d => d.pic).sort((a, b) => b.pic.q - a.pic.q).slice(0, per) : [], v = []; for (const d of S) v.push(await judge(d)); P.push(Bicho.merge(v)); Y.push(v.length ? v.reduce((s, p) => s + p[7], 0) / v.length : null); if (T.length > 5) postMessage({ type: 'closing', sid, p: (i + 1) / T.length }); }
+  const bird = T.map(t => kind(t) === 'ave'); return { P, Y, R: Bicho.decide(P, bird, target).map((r, i) => r || { species: kind(T[i]), cat: null }) };
 }
 async function infer() {
   const r = await session.run({ [input]: new ort.Tensor('float32', buf, [1, 3, S, S]) });
@@ -109,8 +137,8 @@ async function frame({ bmp: photo, t }) {
   // sinais de qualidade da filmagem
   const strong = dets.filter(d => d.score > .4); stats.n++; stats.lum += lum / gray.length; stats.move += Math.hypot(shift.dx, shift.dy);
   if (strong.length) { stats.withAnimals++; let ov = 0; for (const a of strong) if (strong.some(b => b !== a && iou(a, b) > .12)) ov++; stats.crowd += ov / strong.length; stats.tiny += strong.filter(a => Math.max(a.w * W, a.h * H) < Math.min(W, H) * .07).length / strong.length; }
-  photo.close(); const ms = performance.now() - t0; msAvg = msAvg * .9 + ms * .1;
-  postMessage({ type: 'result', sid, t, ms, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, inFrame: strong.length,
+  photo.close(); const say = await glance(), ms = performance.now() - t0; msAvg = msAvg * .9 + ms * .1;
+  postMessage({ type: 'result', sid, t, ms, say, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, inFrame: strong.length,
     added: added.map(a => a.id), people: ppl, lum: lum / gray.length, move: Math.hypot(shift.dx, shift.dy),
     tracks: vis.map(v => ({ key: v.tmp, id: v.id, counted: v.counted, back: !!v.back, x: v.src.x, y: v.src.y, w: v.src.w, h: v.src.h, vx: v.vx, vy: v.vy / aspect })) });
 }
@@ -118,11 +146,11 @@ async function frame({ bmp: photo, t }) {
 async function finish() {
   const live = counter.count; let low = counter.count, high = counter.count;
   if (log.length > 5) { const c = consensus(HerdCounter, log, makeOpts, log.length > 3000 ? 9 : 25); low = Math.min(live, c.low); high = Math.max(live, c.high); }   // o total é o que apareceu na tela; as outras rodadas só dizem a margem
-  const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T), where = Learn.whereabouts(T, log), feats = Learn.features(T, log, kinds, where), best = T.map(bestPic);
+  const T = counter.all.slice().sort((a, b) => a.id - b.id), seen = await whatKinds(T), kinds = classify(T, seen.R).map((k, i) => ({ ...k, size: Bicho.young(k, seen.Y[i]) })), where = Learn.whereabouts(T, log), feats = Learn.features(T, log, kinds, where), best = T.map(bestPic);
   const n = Math.max(1, stats.n), wa = Math.max(1, stats.withAnimals);
-  postMessage({ type: 'done', sid, count: counter.count, low, high, diag: diag(live), doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
+  postMessage({ type: 'done', sid, count: counter.count, low, high, diag: { ...diag(live), bichos: seen.P.map((p, i) => ({ n: T[i].id, vale: seen.R[i], filhote: seen.Y[i] == null ? null : Math.round(seen.Y[i] * 100), p: p && Object.fromEntries(Bicho.NAMES.map((n, j) => [n, Math.round(p[j] * 100)])) })) }, doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
     quality: { lum: stats.lum / n, move: stats.move / n, crowd: stats.crowd / wa, tiny: stats.tiny / wa, frames: stats.n },
-    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: best[i]?.pic.blob || null, marks: best[i] ? Learn.marks(t, best[i], best[i].pic.crop, T, where) : [], species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat, f: feats[i] })) });
+    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: best[i]?.pic.blob || null, marks: best[i] ? Learn.marks(t, best[i], best[i].pic.crop, T, where) : [], species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat, cat: seen.R[i].cat, guess: seen.R[i].cat, f: feats[i] })) });
 }
 /** Refaz uma contagem confirmada em cada nível de rigor, para saber qual teria acertado. */
 function learn({ frames: raw, id }) {

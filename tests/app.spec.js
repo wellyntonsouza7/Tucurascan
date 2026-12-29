@@ -224,3 +224,11 @@ test('mesmo vídeo, mesmo número: relatório igual à tela e segunda contagem i
   }
   expect(R[0].total).toBe(R[0].tela); expect(R[1]).toEqual(R[0]);
 });
+
+test('relatório: bicho errado se corrige para o lote todo com um toque', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => Store.save({ id: 'b1', date: Date.now(), mode: 'live', durMs: 9000, lot: 'B', note: '', expected: null, extra: 0, events: [], animals: [1, 2, 3].map(n => ({ n, at: n, blob: null, species: 'bovino', size: 'adulto', coat: 'clara' })) }));
+  await page.reload(); await page.locator('#recent button').first().click(); await expect(page.locator('#r-species .on')).toHaveText('Gado');
+  await page.locator('#r-species button', { hasText: 'Carneiro' }).click(); await expect(page.locator('#r-kinds')).toContainText('Carneiros e ovelhas'); await expect(page.locator('#r-seg')).toContainText('Ovelha');
+  await page.waitForTimeout(500); expect(await page.evaluate(async () => (await Store.all())[0].animals.every(a => a.species === 'ovino'))).toBe(true);
+});

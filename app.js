@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '18';
+  const VERSION = '19';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -25,7 +25,7 @@
         else if (m.type === 'ready') { api.ms = m.ms; api.threads = m.threads; progress = 1; api.ok = true; paint(); resolve(); }
         else if (m.sid && m.sid !== sid) return;
         else if (m.type === 'result') { api.busy = false; api.ms = api.ms * .8 + m.ms * .2; api.onresult?.(m); }
-        else if (m.type === 'done') api.ondone?.(m);
+        else if (m.type === 'closing') api.onclosing?.(m); else if (m.type === 'done') api.ondone?.(m);
         else if (m.type === 'error') { api.busy = false; if (m.stage === 'init') fail(/fetch|network|load/i.test(m.message) ? 'Não consegui baixar a IA. Verifique a internet.' : m.message); else api.onerror?.(m); }
       };
       w.postMessage({ type: 'init' });
@@ -49,7 +49,7 @@
 
   function begin(mode) {
     run = { group: Store.groups().find(g => g.id === S().gid), sid: ++sid, mode, on: false, tracks: new Map(), fresh: new Map(), people: [], extra: 0, count: 0, next: 0, t0: 0, last: null, finishing: false };
-    setCount(0); $('info').textContent = mode === 'live' ? 'Aponte para os animais' : 'Preparando'; $('info-main').textContent = { auto: 'animais', bovino: 'cabeças', equino: 'cavalos', ovino: 'ovinos', ave: 'aves' }[S().target]; $('scrub').hidden = mode === 'live'; $('scrub-bar').style.transform = 'scaleX(0)'; $('scrub-ticks').replaceChildren();
+    setCount(0); $('info').textContent = mode === 'live' ? 'Aponte para os animais' : 'Preparando'; $('info-main').textContent = { auto: 'animais', bovino: 'cabeças', equino: 'cavalos', ovino: 'carneiros', caprino: 'cabras', ave: 'aves' }[S().target]; $('scrub').hidden = mode === 'live'; $('scrub-bar').style.transform = 'scaleX(0)'; $('scrub-ticks').replaceChildren();
     $('btn-start').classList.toggle('running', mode === 'file'); $('btn-start').setAttribute('aria-label', mode === 'live' ? 'Começar a contar' : 'Terminar agora'); $('btn-torch').hidden = true; hint('');
     try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { }
   }
@@ -99,6 +99,7 @@
     for (const id of m.added) run.fresh.set(id, now);   // cada número pertence a um só animal: quem some e reaparece leva ✓, para o número não ir parar em outro
     run.tracks = T; run.people = m.people; run.count = m.count;
     if (m.added.length) { setCount(run.count + run.extra); const c = $('count').parentNode; c.classList.remove('hit'); void c.offsetWidth; c.classList.add('hit'); tick(); if (run.mode === 'file' && video.duration) for (const _ of m.added) { const i = el('i'); i.style.left = m.t / 10 / video.duration + '%'; $('scrub-ticks').append(i); } }
+    if (m.say && S().target === 'auto') $('info-main').textContent = { bovino: 'cabeças de gado', equino: 'cavalos', ovino: 'carneiros', caprino: 'cabras', ave: 'aves' }[m.say] || 'animais';
     $('info').textContent = m.tracks.some(k => k.counted) ? `${m.inFrame} na tela, ✓ já contado` : `${m.inFrame} na tela agora`;
     // orientação ao vivo
     run.calm = (run.calm || 0) * .8 + m.move * .2;
@@ -171,6 +172,7 @@
     (function loop() { if (run !== me || !me.on) return; const n = performance.now(); if (!AI.busy && n - last >= STEP * 1000 - 8 && video.readyState >= 2) { last = n; sendFrame(n - me.t0); } requestAnimationFrame(loop); })();
   }
   function finish() { if (!run || run.finishing) return; run.finishing = true; run.on = false; run.info = [video.videoWidth, video.videoHeight, video.duration]; run.dur = run.mode === 'file' ? video.currentTime * 1000 : performance.now() - run.t0; stopRec(run); video.pause(); hint('Fechando a conta'); AI.send({ type: 'finish', sid: run.sid }); }
+  AI.onclosing = m => { if (run?.finishing) hint(m.wait ? 'Baixando a IA que reconhece o animal' : `Identificando os animais ${Math.round(m.p * 100)}%`); };
   AI.ondone = async m => {
     if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, target: S().target, durMs: r.dur, gid: r.group?.id || null, lot: r.group?.name || '', note: '', expected: r.group?.expected || null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), low: m.low, high: m.high, diag: JSON.stringify({ versao: VERSION, ua: navigator.userAgent, iso: self.crossOriginIsolated === true, modo: r.mode, alvo: S().target, nivel: Learn.level(Store.memory().lots, r.mode), total: m.count, faixa: [m.low, m.high], video: r.info, quadroAQuadro: !!r.seek, pausas: r.holds || 0, ...m.diag }), doubtful: m.doubtful, peak: m.peak, quality: m.quality };
     if (r.recDone) { const c = await Promise.race([r.recDone, new Promise(k => setTimeout(k, 4000))]); if (run !== r) return; if (c) clip = { ...c, id: lot.id }; }
@@ -201,6 +203,8 @@
     return f;
   }
   let brush = null;
+  /** A pessoa corrige o bicho do lote inteiro com um toque. */
+  function paintSpecies() { const s = seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Carneiro'], ['caprino', 'Cabra'], ['ave', 'Aves']], lot.animals.length ? Report.main(lot) : null, v => { for (const a of lot.animals) if (a.species !== v) { a.species = v; a.cat = a.guess = null; if (v !== 'bovino') a.size = 'adulto'; } brush = null; paintBrush(); paintReport(); save(); }); s.id = 'r-species'; $('r-species').replaceWith(s); $('r-species-box').hidden = !lot.animals.length; }
   function paintBrush() { const s = seg([[null, 'Ver foto'], ...Report.CATS[Report.main(lot)]], brush, v => { brush = v; }); s.id = 'r-seg'; $('r-seg').replaceWith(s); }
   $('r-rest').onclick = () => { for (const a of lot.animals) if (unmarked(a)) a.cat = restCat()[0]; paintReport(); save(); };
   /* triagem: a IA não enxerga o úbere com segurança; quem decide é a pessoa, olhando a foto grande */
@@ -212,8 +216,8 @@
         bt('Tem: vaca', 'vaca', 1); bt('Não tem: boi', 'boi', 1); bt('É bezerro' + (a.size === 'bezerro' ? ' (IA acha)' : ''), 'bezerro'); bt('Não dá para ver', null); b.append(g); }); }; next(); };
   const restCat = () => Report.CATS[Report.main(lot)][0], unmarked = a => !a.off && a.species === Report.main(lot) && !a.cat && !(a.species === 'bovino' && a.size === 'bezerro');
   /* conferir fotos em dúvida e ensinar a IA */
-  const YOUNG = { bovino: 'bezerro', equino: 'potro', ovino: 'cordeiro', ave: 'pinto' }, twinOf = a => lot.animals.find(x => x.twin === a.n);
-  const doubts = () => { const m = Learn.model(Store.memory()); return lot.animals.filter(a => a.f && !a.twin && !a.ans && !a.off).map(a => { const p = Learn.suspect(a.f, m); return [a, Math.max(p.dois, p.rep * 1.15)]; }).filter(x => x[1] >= .4).sort((a, b) => b[1] - a[1]).map(x => x[0]); };
+  const YOUNG = { bovino: 'bezerro', equino: 'potro', ovino: 'cordeiro', caprino: 'cabrito', ave: 'pinto' }, twinOf = a => lot.animals.find(x => x.twin === a.n);
+  const doubts = () => { const m = Learn.model(Store.memory()); return lot.animals.filter(a => a.f && !a.twin && !a.ans && !a.off).map(a => { const p = Learn.suspect(a.f, m); return [a, Math.max(p.dois, p.rep * 1.15)]; }).filter(x => x[1] >= (lot.animals.length <= 12 ? .28 : .4)).sort((a, b) => b[1] - a[1]).map(x => x[0]); };
   const dropTwin = a => { const t = twinOf(a); if (t) lot.animals.splice(lot.animals.indexOf(t), 1); };
   /** Resposta sobre uma foto: 'um', 'dois' (young = o segundo é filhote) ou 'rep' (repetido, sai da conta). */
   function answer(a, ans, young) {
@@ -253,14 +257,14 @@
     const A = $('r-album'); A.replaceChildren(); lot.animals.forEach(a => { const b = el('button'); if (a.blob) { const i = el('img'); i.src = url(a.blob); i.alt = ''; b.append(i); } b.append(el('em', '', a.n)); b.setAttribute('aria-label', 'Animal ' + a.n); b._a = a; b.onclick = () => { if (!brush) return animalSheet(a); a.species = Report.main(lot); a.cat = a.cat === brush ? null : brush; navigator.vibrate?.(10); paintReport(); save(); }; A.append(b); });
   }
   function paintReport() {
-    paintTeach();
+    paintTeach(); paintSpecies();
     const l = lot, t = Store.total(l), on = l.animals.filter(a => !a.off).length; $('r-total').textContent = t; $('r-total').classList.toggle('n4', t > 999); $('r-adj').textContent = l.extra ? `${on} pela IA, ${l.extra > 0 ? '+' : '−'}${Math.abs(l.extra)} na mão` : Report.unit(l);
     $('r-album-n').textContent = l.animals.length ? `${on} de ${l.animals.length}` : 'sem fotos';
-    for (const b of $('r-album').children) { b.classList.toggle('off', !!b._a.off); b.querySelector('small')?.remove(); const a = b._a, sug = a.species === 'bovino' && a.size === 'bezerro' ? 'bezerro?' : a.species !== Report.main(l) ? { bovino: 'boi?', equino: 'cavalo?', ovino: 'ovino?', ave: 'ave?' }[a.species] : '', tag = a.cat ? Report.catName(a.cat).toLowerCase() : sug; if (tag) b.append(el('small', a.cat ? '' : 'ai', tag)); }
+    for (const b of $('r-album').children) { b.classList.toggle('off', !!b._a.off); b.querySelector('small')?.remove(); const a = b._a, sug = a.size === 'bezerro' || a.size === 'filhote' ? YOUNG[a.species] + '?' : a.species !== Report.main(l) ? { bovino: 'boi?', equino: 'cavalo?', ovino: 'carneiro?', caprino: 'cabra?', ave: 'ave?' }[a.species] : '', tag = a.cat ? Report.catName(a.cat).toLowerCase() : sug; if (tag) b.append(el('small', a.cat ? '' : 'ai', tag)); }
     const o = $('r-diff'), d = t - l.expected; o.className = ''; o.textContent = ''; if (l.expected) { o.className = d ? 'bad' : 'ok'; o.textContent = d < 0 ? `Faltam ${-d}. Confira as fotos e conte de novo se precisar.` : d > 0 ? `Sobram ${d}. Procure animal repetido nas fotos.` : 'Confere com o esperado.'; }
-    const act = l.animals.filter(a => !a.off && a.species === 'bovino'), sug = act.filter(a => !a.cat && a.size === 'bezerro').length, left = l.animals.filter(unmarked).length, noun = { bovino: 'vaca de boi', ave: 'galinha de galo', equino: 'cavalo de égua', ovino: 'ovelha de carneiro' }[Report.main(l)];
+    const act = l.animals.filter(a => !a.off && a.species === 'bovino'), sug = act.filter(a => !a.cat && a.size === 'bezerro').length, left = l.animals.filter(unmarked).length, noun = { bovino: 'vaca de boi', ave: 'galinha de galo', equino: 'cavalo de égua', ovino: 'ovelha de carneiro', caprino: 'cabra de bode' }[Report.main(l)];
     $('r-sort').hidden = !act.some(a => !a.cat); $('r-rest').hidden = !left; $('r-rest').textContent = `Marcar o resto como ${restCat()[1].toLowerCase()} (${left})`;
-    $('r-kinds-note').textContent = sug ? `A IA sugeriu ${sug} ${sug > 1 ? 'bezerros' : 'bezerro'} pelo tamanho. Pode ter mais: confira nas fotos.` : left ? `A IA não separa ${noun}. Marque nas fotos abaixo.` : 'Marcado nas fotos.';
+    $('r-kinds-note').textContent = sug ? `A IA sugeriu ${sug} ${sug > 1 ? 'bezerros' : 'bezerro'} pelo tamanho. Pode ter mais: confira nas fotos.` : l.animals.some(a => !a.off && a.guess && a.cat === a.guess) ? 'A IA separou pela foto. Confira e corrija se precisar.' : left ? `A IA não separa ${noun}. Marque nas fotos abaixo.` : 'Marcado nas fotos.';
     const K = $('r-kinds'), k = Report.kinds(l), mx = Math.max(1, ...Object.values(k)); K.replaceChildren(); for (const n of Object.keys(Report.NAMES)) if (k[n]) { const r = el('div', 'k'), b = el('div', 'bar'); b.style.width = Math.max(2, k[n] / mx * 100) + '%'; if (n === 'clara') b.style.background = '#a9b19c'; if (n === 'vermelha') b.style.background = '#9a4a22'; r.append(el('span', '', Report.NAMES[n]), b, el('span', 'n', k[n])); K.append(r); }
   }
   function quality(l) {
@@ -289,7 +293,7 @@
   }
   function sheet(title, build) { const b = $('sheet-body'); b.replaceChildren(); $('sheet-title').textContent = title; build(b); document.documentElement.classList.add('locked'); if (!dlg.open) dlg.showModal(); if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur(); b.scrollTop = 0; }   // foco no título: campo de texto não pode abrir o teclado sozinho
   const seg = (opts, val, cb) => { const d = el('div', 'seg'); for (const [v, n] of opts) { const b = el('button', v === val ? 'on' : '', n); b.onclick = () => { [...d.children].forEach(c => c.classList.toggle('on', c === b)); cb(v); }; d.append(b); } return d; };
-  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) b.append(photo(a)); const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Ovino'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { if (a.twin) { const p = lot.animals.find(y => y.n === a.twin); if (p) answer(p, 'um'); } else if (a.off) { a.off = false; a.ans = 'um'; paintReport(); save(); } else answer(a, 'rep'); closeSheet(); }; b.append(x); if (!a.twin && !a.off && !twinOf(a)) { const t = el('button', 'btn', a.species === 'bovino' ? 'Tem um bezerro junto' : 'Tem um filhote junto'); t.style.cssText = 'width:100%;margin-top:10px'; t.id = 'a-twin'; t.onclick = () => { answer(a, 'dois', true); closeSheet(); }; b.append(t); } }); }
+  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) b.append(photo(a)); const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Carneiro'], ['caprino', 'Cabra'], ['ave', 'Ave']], a.species, v => { a.species = v; a.cat = null; paintReport(); paintBrush(); save(); animalSheet(a); }), el('p', 'muted sm', 'Categoria'), seg(Report.CATS[a.species] || [], a.cat, ch('cat')), ...(a.species === 'bovino' ? [el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))] : [])); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { if (a.twin) { const p = lot.animals.find(y => y.n === a.twin); if (p) answer(p, 'um'); } else if (a.off) { a.off = false; a.ans = 'um'; paintReport(); save(); } else answer(a, 'rep'); closeSheet(); }; b.append(x); if (!a.twin && !a.off && !twinOf(a)) { const t = el('button', 'btn', a.species === 'bovino' ? 'Tem um bezerro junto' : 'Tem um filhote junto'); t.style.cssText = 'width:100%;margin-top:10px'; t.id = 'a-twin'; t.onclick = () => { answer(a, 'dois', true); closeSheet(); }; b.append(t); } }); }
   function tips(then) { sheet('Para a conta sair certa', b => { const u = el('ul', 'steps'); for (const [t, d] of [['Filme uma passagem, não um bolo', 'Porteira, corredor ou carreador. Em fila a IA enxerga cada um.'], ['Fique parado e alto', 'Em cima da cerca ou da caminhonete, apontando um pouco para baixo.'], ['De lado e a uns 5 a 15 metros', 'O animal inteiro aparece, do focinho à cauda.'], ['Sol nas suas costas', 'Contra o sol o gado vira sombra e a IA perde animais.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } const g = el('button', 'btn primary', then ? 'Entendi, abrir câmera' : 'Entendi'); g.style.width = '100%'; g.id = 'tips-ok'; g.onclick = () => { Store.set({ seenTips: true }); closeSheet(); then?.(); }; b.append(u, g); }); }
   $('btn-tips').onclick = () => tips();
   $('btn-settings').onclick = () => sheet('Ajustes', b => {
@@ -297,7 +301,7 @@
     const f = el('input'); f.type = 'text'; f.value = s.farm; f.maxLength = 40; f.placeholder = 'Aparece no relatório'; f.oninput = () => Store.set({ farm: f.value }); row('Fazenda', f); row('Som a cada animal', sw('sound')); row('Vibrar a cada animal', sw('vibrate')); row('Gravar vídeo ao contar ao vivo', sw('record'));
     if (!standalone()) { const i = el('button', 'link', 'Como instalar'); i.onclick = install; row('Instalar no celular', i); }
     const M = Store.memory(); if (M.lots.length || M.samples.length) { const lv = ['mais rígida', 'pouco mais rígida', 'padrão', 'pouco mais solta', 'mais solta'], x = el('button', 'link', 'Esquecer'); x.id = 'ai-forget'; x.onclick = () => { if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Apagar mesmo?'; return; } Store.setMemory(null); closeSheet(); toast('A IA voltou ao padrão'); }; row(`A IA aprendeu com ${M.lots.length} ${M.lots.length === 1 ? 'contagem' : 'contagens'} e ${M.samples.length} ${M.samples.length === 1 ? 'foto' : 'fotos'}`, x); b.append(el('p', 'muted sm', `Conta por vídeo: ${lv[Learn.level(M.lots, 'file') + 2]}. Ao vivo: ${lv[Learn.level(M.lots, 'live') + 2]}.`)); }
-    b.append(el('p', 'muted sm', `Gratuito. Vídeos e fotos ficam só neste aparelho.${AI.ok ? ` IA usando ${AI.threads} ${AI.threads > 1 ? 'núcleos' : 'núcleo'}, ${Math.round(AI.ms)} ms por quadro.` : ''} Detector YOLOX (Apache 2.0). Versão ${VERSION}.`));
+    b.append(el('p', 'muted sm', `Gratuito. Vídeos e fotos ficam só neste aparelho.${AI.ok ? ` IA usando ${AI.threads} ${AI.threads > 1 ? 'núcleos' : 'núcleo'}, ${Math.round(AI.ms)} ms por quadro.` : ''} Detector YOLOX e classificador TinyViT (Apache 2.0). Versão ${VERSION}.`));
   });
 
   /* ---------- lotes ---------- */
@@ -334,7 +338,7 @@
   $('g-edit').onclick = () => { const old = Store.groups().find(g => g.id === gid); groupSheet(old, async v => { if (old.name !== v.name) for (const l of await Store.all()) if (inGroup(l, old)) { l.lot = v.name; l.gid = v.id; await Store.save(l).catch(() => { }); } show('group'); }); };
   const choose = g => { Store.set({ gid: g?.id || null, ...(g && { target: g.species || 'auto' }) }); renderNew(); };
   $('g-count').onclick = () => { choose(Store.groups().find(g => g.id === gid)); show('new'); };
-  const TARGETS = [['auto', 'Auto'], ['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Carneiro'], ['ave', 'Aves']];
+  const TARGETS = [['auto', 'Auto'], ['bovino', 'Gado'], ['equino', 'Cavalo'], ['ovino', 'Carneiro'], ['caprino', 'Cabra'], ['ave', 'Aves']];
   function renderNew() {
     const G = Store.groups(), cur = G.find(g => g.id === S().gid); chips($('n-groups'), [[null, 'Sem lote'], ...G.map(g => [g.id, g.name]), ['+', '+ Criar']], cur?.id || null, v => v === '+' ? groupSheet(null, choose) : choose(G.find(g => g.id === v)));
     const s = seg(TARGETS, S().target, v => Store.set({ target: v })); s.id = 'h-target'; s.setAttribute('role', 'group'); s.setAttribute('aria-labelledby', 'pick-l'); $('h-target').replaceWith(s); $('n-groups').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
