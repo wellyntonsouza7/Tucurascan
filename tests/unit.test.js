@@ -1,13 +1,13 @@
 const test = require('node:test'); const assert = require('node:assert');
-const { HerdCounter } = require('../tracker.js'); const { decode } = require('../detector.js');
+const { HerdCounter } = require('../tracker.js'); const { decodeYolox, mergeDetections } = require('../decode.js'); const { classify } = require('../classify.js');
 
 test('conta cada animal uma única vez, sem linha', () => {
-  const hc = new HerdCounter({ minHits: 3, maxMiss: 2000 });
+  const hc = new HerdCounter({ minHits: 3, memory: 25000 });
   for (let f = 0; f < 20; f++) hc.update([{ x: 0.1 + f * 0.01, y: 0.5, w: 0.2, h: 0.15, score: .9 }, { x: 0.6, y: 0.5 - f * 0.005, w: 0.2, h: 0.15, score: .9 }], f * 300);
   assert.strictEqual(hc.count, 2);
 });
 test('animal escondido por 1 s volta com o mesmo número', () => {
-  const hc = new HerdCounter({ minHits: 3, maxMiss: 2000 });
+  const hc = new HerdCounter({ minHits: 3, memory: 25000 });
   const d = (x) => [{ x, y: 0.5, w: 0.2, h: 0.2, score: .9 }];
   for (let f = 0; f < 6; f++) hc.update(d(0.1 + f * 0.02), f * 300);
   hc.update([], 1800); hc.update([], 2100); hc.update([], 2400);
@@ -19,12 +19,21 @@ test('detecção solta (1-2 quadros) não conta', () => {
   hc.update([{ x: .1, y: .1, w: .1, h: .1, score: .5 }], 0); hc.update([{ x: .1, y: .1, w: .1, h: .1, score: .5 }], 300);
   assert.strictEqual(hc.count, 0);
 });
-test('decode: pessoa nunca vira animal e vaca é detectada', () => {
-  const N = 8400, out = new Float32Array(84 * N);
-  const put = (i, cx, cy, w, h, cls, sc) => { out[i] = cx; out[N + i] = cy; out[2 * N + i] = w; out[3 * N + i] = h; out[(4 + cls) * N + i] = sc; };
-  put(0, 200, 300, 100, 80, 19, 0.9);    // vaca
-  put(1, 400, 300, 40, 120, 0, 0.9);     // pessoa
-  put(2, 400, 300, 40, 120, 19, 0.5);    // "vaca" falsa na mesma caixa da pessoa
-  const r = decode(out, 1, 640, 640);
+test('modelo: pessoa nunca vira animal e boi é detectado no lugar certo', () => {
+  const S = 416, out = new Float32Array(85 * 3549);
+  const put = (i, cls, sc) => { const p = i * 85; out[p] = .5; out[p + 1] = .5; out[p + 2] = Math.log(5); out[p + 3] = Math.log(4); out[p + 4] = 1; out[p + 5 + cls] = sc; };
+  put(52 * 10 + 20, 19, .9); put(52 * 30 + 5, 0, .9);
+  const r = mergeDetections(decodeYolox(out, S, 1, 0, 0));
   assert.strictEqual(r.animals.length, 1); assert.strictEqual(r.people.length, 1);
+  assert.deepStrictEqual(r.animals[0].box.map(Math.round), [144, 68, 184, 100]);
+});
+test('caixa de animal em cima de uma pessoa não conta', () => {
+  const hc = new HerdCounter(), b = { x: .4, y: .4, w: .1, h: .2 };
+  for (let f = 0; f < 10; f++) hc.update([{ ...b, score: .8 }], f * 200, undefined, 1, [b]);
+  assert.strictEqual(hc.count, 0);
+});
+test('bezerro é sugerido pelo tamanho; pouco dado fica como adulto', () => {
+  const cls = [0, 0, 0, 0, 5, 0, 0, 0, 0], mk = (h, n = 8) => ({ cls, samples: Array(n).fill([.6, h]), rgb: [150, 140, 130] });
+  const r = classify([mk(.2), mk(.21), mk(.19), mk(.2), mk(.2), mk(.12), mk(.1, 1)]);
+  assert.deepStrictEqual(r.map(x => x.size), ['adulto', 'adulto', 'adulto', 'adulto', 'adulto', 'bezerro', 'adulto']); assert.ok(r.every(x => x.species === 'bovino'));
 });

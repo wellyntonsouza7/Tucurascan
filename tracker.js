@@ -1,53 +1,100 @@
-/* Rastreador de animais SEM linha de contagem.
-   Cada animal recebe um número (ID) que o acompanha entre os quadros. Conta-se cada animal
-   uma única vez, quando ele é confirmado (visto em vários quadros seguidos).
-   Independente do DOM para poder ser testado em Node. */
+/* Rastreador de rebanho — conta animais únicos, sem linha, com a câmera na mão.
+   1. Compensa o movimento da câmera (tudo vive em coordenadas "do chão", não da tela).
+   2. Associa em duas etapas: detecções fortes primeiro, fracas só mantêm quem já existe.
+   3. Memória longa: quem some no meio do lote continua lá; quando reaparece perto, com
+      tamanho e pelagem parecidos, recupera o mesmo número em vez de contar de novo.
+   Sem dependências de DOM (roda em Node nos testes). Unidade: 1 = largura do quadro. */
 (function (root) {
-  class HerdCounter {
-    constructor(o = {}) {
-      this.maxMiss = o.maxMiss ?? 2000;     // ms sem ver o animal antes de esquecê-lo (ele pode estar atrás de outro)
-      this.minHits = o.minHits ?? 3;        // quadros para confirmar um animal
-      this.reset();
-    }
-    reset() { this.tracks = []; this.nextId = 1; this.count = 0; this.peak = 0; this.events = []; }
+  const area = b => b.w * b.h;
+  const inter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const iou = (a, b) => { const i = inter(a, b); return i / (area(a) + area(b) - i + 1e-9); };
+  const colorDist = (a, b) => (a && b) ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 255 : 0;
 
-    static iou(a, b) {
-      const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y), x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
-      const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1), u = a.w * a.h + b.w * b.h - i;
-      return u > 0 ? i / u : 0;
-    }
-
-    /** @param dets caixas normalizadas {x,y,w,h,score} @param now ms (tempo do vídeo ou relógio) @returns novos animais confirmados */
-    update(dets, now) {
-      const pairs = [];
-      dets.forEach((d, di) => {
-        const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
-        this.tracks.forEach((t, ti) => {
-          const dt = Math.max(0, now - t.lastSeen);
-          const px = t.cx + t.vx * dt, py = t.cy + t.vy * dt;              // onde ele deve estar agora
-          const pb = { x: px - t.box.w / 2, y: py - t.box.h / 2, w: t.box.w, h: t.box.h };
-          const iou = HerdCounter.iou(d, pb);
-          const size = Math.max(0.02, Math.max(t.box.w, t.box.h, d.w, d.h));
-          const dist = Math.hypot(cx - px, cy - py) / size;
-          // formato parecido (evita trocar um bezerro por um boi grande)
-          const ratio = Math.min(d.w * d.h, t.box.w * t.box.h) / Math.max(d.w * d.h, t.box.w * t.box.h);
-          if ((iou > 0.1 || dist < 0.7) && ratio > 0.25) pairs.push({ di, ti, s: iou + (1 - Math.min(1, dist)) * 0.5 + ratio * 0.1 });
-        });
-      });
-      pairs.sort((a, b) => b.s - a.s);
-      const uD = new Set(), uT = new Set(); let confirmed = 0;
-      for (const p of pairs) {
-        if (uD.has(p.di) || uT.has(p.ti)) continue; uD.add(p.di); uT.add(p.ti);
-        const t = this.tracks[p.ti], d = dets[p.di], cx = d.x + d.w / 2, cy = d.y + d.h / 2, dt = Math.max(1, now - t.lastSeen);
-        const a = 0.5; t.vx = t.vx * (1 - a) + ((cx - t.cx) / dt) * a; t.vy = t.vy * (1 - a) + ((cy - t.cy) / dt) * a;
-        t.cx = cx; t.cy = cy; t.box = d; t.hits++; t.lastSeen = now; t.score = d.score;
-        if (!t.counted && t.hits >= this.minHits) { t.counted = true; this.count++; confirmed++; this.events.push({ t: now }); }
+  /** Deslocamento da câmera entre dois quadros reduzidos em cinza (w×h). Retorna fração da largura. */
+  function estimateShift(prev, cur, w, h, guess, R = 9) {
+    if (!prev || !cur) return { dx: 0, dy: 0 };
+    const cost = (dx, dy) => {
+      let s = 0, n = 0;
+      for (let y = Math.max(0, -dy); y < Math.min(h, h - dy); y += 2) for (let x = Math.max(0, -dx); x < Math.min(w, w - dx); x += 2) {
+        const d = cur[(y + dy) * w + x + dx] - prev[y * w + x]; s += Math.min(40, d < 0 ? -d : d); n++;
       }
-      dets.forEach((d, di) => { if (!uD.has(di)) this.tracks.push({ id: this.nextId++, box: d, cx: d.x + d.w / 2, cy: d.y + d.h / 2, vx: 0, vy: 0, hits: 1, lastSeen: now, counted: false, score: d.score }); });
-      this.tracks = this.tracks.filter(t => now - t.lastSeen <= this.maxMiss);
-      this.peak = Math.max(this.peak, dets.length);
-      return confirmed;
+      return n > 60 ? s / n : 1e9;
+    };
+    let bx = 0, by = 0, best = cost(0, 0) - 0.15;                       // leve preferência por "parado"
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const c = cost(dx, dy); if (c < best) { best = c; bx = dx; by = dy; } }
+    const sub = (l, c, r) => { const d = l - 2 * c + r; return d > 1e-6 && l < 1e8 && r < 1e8 ? Math.max(-.5, Math.min(.5, (l - r) / (2 * d))) : 0; };
+    const c0 = cost(bx, by);
+    return { dx: (bx + sub(cost(bx - 1, by), c0, cost(bx + 1, by))) / w, dy: (by + sub(cost(bx, by - 1), c0, cost(bx, by + 1))) / w };
+  }
+
+  const DEFAULTS = { high: 0.4, low: 0.15, minHits: 3, minAge: 600, active: 900, memory: 25000, reach: 0.75, reachGrow: 0.12, reachMax: 1.5, colorMax: 0.24, crowd: 0.4, flat: 2.2 };
+
+  class HerdCounter {
+    constructor(o = {}) { this.o = { ...DEFAULTS, ...o }; this.reset(); }
+    reset() { this.tracks = []; this.nextId = 1; this.count = 0; this.doubtful = 0; this.peak = 0; this.events = []; this.all = []; this.cam = { x: 0, y: 0 }; this.visible = []; }
+
+    /** dets: {x,y,w,h,score,rgb,cls} em fração do quadro. aspect = altura/largura. shift = estimateShift(). */
+    update(dets, now, shift = { dx: 0, dy: 0 }, aspect = 1, people = []) {
+      dets = dets.filter(d => !people.some(p => iou(p, d) > 0.42 || inter(p, d) / area(d) > 0.72));   // é a pessoa, não um animal
+      const o = this.o; this.cam.x -= shift.dx; this.cam.y -= shift.dy;
+      const D = dets.filter(d => d.score >= o.low).map(d => ({ x: d.x + this.cam.x, y: d.y * aspect + this.cam.y, w: d.w, h: d.h * aspect, score: d.score, rgb: d.rgb, cls: d.cls, src: d,
+        cut: d.x < 0.012 || d.x + d.w > 0.988 }));
+      // pés tapados por outro animal mais à frente: a altura medida não vale
+      for (const d of D) d.hid = D.some(e => e !== d && e.score > 0.3 && e.y + e.h > d.y + d.h * 1.04 && e.y < d.y + d.h && Math.min(e.x + e.w, d.x + d.w) - Math.max(e.x, d.x) > d.w * 0.35);
+      const used = new Set(), hit = new Set();
+      const predict = t => { const dt = Math.min(1200, now - t.last); return { x: t.box.x + t.vx * dt, y: t.box.y + t.vy * dt, w: t.box.w, h: t.box.h }; };
+      const assign = (cands, dis, gate) => {
+        const P = [];
+        for (const t of cands) { if (hit.has(t)) continue; const p = predict(t); for (const i of dis) { if (used.has(i)) continue; const s = gate(t, p, D[i]); if (s > 0) P.push([s, t, i]); } }
+        P.sort((a, b) => b[0] - a[0]);
+        for (const [, t, i] of P) { if (hit.has(t) || used.has(i)) continue; hit.add(t); used.add(i); this._apply(t, D[i], now); }
+      };
+      const near = (t, p, d) => {
+        const v = iou(p, d), s = Math.max(p.w, p.h, d.w, d.h), dist = Math.hypot(p.x + p.w / 2 - d.x - d.w / 2, p.y + p.h / 2 - d.y - d.h / 2) / s;
+        const r = Math.min(area(p), area(d)) / Math.max(area(p), area(d)), c = colorDist(t.rgb, d.rgb);
+        return { v, dist, r, c };
+      };
+      const hi = [], lo = []; D.forEach((d, i) => (d.score >= o.high ? hi : lo).push(i));
+      const active = this.tracks.filter(t => now - t.last <= o.active);
+      const gateA = (t, p, d) => { const q = near(t, p, d); return (q.v > 0.2 || (q.dist < 0.4 && q.r > 0.45)) && q.c < 0.35 ? 1 + q.v + 0.5 * (1 - q.dist) - q.c : 0; };
+      assign(active, hi, gateA);
+      assign(active, lo, (t, p, d) => { const q = near(t, p, d); return q.v > 0.35 ? 1 + q.v - q.c : 0; });
+      // reencontro: animal contado que tinha sumido
+      const lost = this.tracks.filter(t => t.counted && now - t.last > o.active);
+      assign(lost, hi, (t, p, d) => {
+        const q = near(t, t.box, d), dt = (now - t.last) / 1000, reach = Math.min(o.reachMax, o.reach + o.reachGrow * dt);
+        return q.dist < reach && q.r > (d.cut || t.cut ? 0.12 : 0.3) && q.c < o.colorMax ? 2 - q.dist / reach - q.c * 2 + q.r * 0.3 : 0;
+      });
+      for (const i of hi) if (!used.has(i)) {
+        const d = D[i]; const t = { id: 0, tmp: this.nextId++, box: d, vx: 0, vy: 0, hits: 0, first: now, last: now, counted: false, score: 0, rgb: null, cls: null, samples: [] };
+        this.tracks.push(t); hit.add(t); this._apply(t, d, now);
+      }
+      let added = [];
+      for (const t of this.tracks) {
+        if (t.counted || t.doubt || !hit.has(t) || t.hits < o.minHits || now - t.first < o.minAge) continue;
+        // muito achatado = lombo aparecendo atrás de outro, telhado, cocho... só conta se aparecer o corpo
+        if (t.box.w / t.box.h > o.flat) continue;
+        // nasceu "dentro" de um animal já contado? provavelmente é parte dele / do bolo: dúvida, não conta
+        const inside = this.tracks.some(u => u.counted && now - u.last < 1500 && inter(u.box, t.box) / area(t.box) > o.crowd && inter(u.box, t.box) / area(u.box) > 0.25);
+        if (inside) { if (!t.wait) t.wait = now; if (now - t.wait < 1500) continue; t.doubt = true; this.doubtful++; continue; }
+        t.counted = true; t.id = ++this.count; t.countedAt = now; this.all.push(t); this.events.push({ t: now, id: t.id }); added.push(t);
+      }
+      this.tracks = this.tracks.filter(t => now - t.last <= (t.counted ? o.memory : o.active));
+      this.visible = [...hit]; this.peak = Math.max(this.peak, hi.length);
+      return added;
+    }
+    _apply(t, d, now) {
+      const dt = now - t.last;
+      if (dt > 0 && dt < 1500) { const a = 0.35, k = v => Math.max(-6e-4, Math.min(6e-4, v)); t.vx = k(t.vx * (1 - a) + (d.x + d.w / 2 - t.box.x - t.box.w / 2) / dt * a); t.vy = k(t.vy * (1 - a) + (d.y + d.h / 2 - t.box.y - t.box.h / 2) / dt * a); }
+      else if (dt >= 1500) t.vx = t.vy = 0;
+      t.box = { x: d.x, y: d.y, w: d.w, h: d.h }; t.cut = d.cut; t.last = now; t.hits++; t.score = Math.max(t.score, d.score); t.src = d.src;
+      if (d.rgb) t.rgb = t.rgb ? t.rgb.map((v, i) => v * 0.85 + d.rgb[i] * 0.15) : d.rgb.slice();
+      // amostra de porte: pé e altura na imagem, só com o corpo inteiro visível
+      if (!d.cut && !d.hid && d.w / d.h < 2 && d.w / d.h > 0.6 && t.samples.length < 12) t.samples.push([d.y + d.h, d.h]);   // primeiros instantes = antes de entrar no bolo; coordenada compensada da câmera
+      if (d.rgb && t.hits <= 12) t.rgb0 = t.rgb0 ? t.rgb0.map((v, i) => v + (d.rgb[i] - v) / t.hits) : d.rgb.slice();
+      if (d.cls) t.cls = t.cls ? t.cls.map((v, i) => v + d.cls[i]) : d.cls.slice();
     }
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { HerdCounter }; else root.HerdCounter = HerdCounter;
-})(typeof window !== 'undefined' ? window : globalThis);
+  const api = { HerdCounter, estimateShift, iou };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else Object.assign(root, api);
+})(typeof self !== 'undefined' ? self : globalThis);

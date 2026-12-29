@@ -4,7 +4,7 @@ const path = require('path');
 const videoFile = (info) => path.join(__dirname, 'fixtures', info.project.metadata?.video === 'mp4' ? 'sample.mp4' : 'sample.webm');
 const luminance = async (page) => page.evaluate(() => {
   // a tela inicial NÃO pode estar "toda escura sem conteúdo": texto e botões precisam estar visíveis
-  const h = document.querySelector('h1'); const r = h.getBoundingClientRect();
+  const h = document.querySelector('#tag-num'); const r = h.getBoundingClientRect();
   return { visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.top < innerHeight, color: getComputedStyle(h).color };
 });
 
@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 
 test('tela inicial aparece com título e botões', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('h1')).toContainText('Filme o gado');
+  await expect(page.locator('h1')).toContainText('TucuraScan');
   await expect(page.locator('#btn-live')).toBeVisible();
   await expect(page.locator('#btn-upload')).toBeVisible();
   const l = await luminance(page); expect(l.visible).toBe(true);
@@ -27,7 +27,7 @@ test('manifest e service worker válidos', async ({ page, request }) => {
   const m = await (await request.get('/manifest.webmanifest')).json();
   expect(m.display).toBe('standalone'); expect(m.icons.length).toBeGreaterThanOrEqual(3);
   for (const i of m.icons) expect((await request.get('/' + i.src)).ok()).toBe(true);
-  await page.goto('/');
+  await page.goto('/'); await page.evaluate(() => navigator.serviceWorker?.ready.then(() => 1));
 });
 
 test('enviar vídeo: IA carrega, analisa e abre o relatório', async ({ page }, info) => {
@@ -38,8 +38,8 @@ test('enviar vídeo: IA carrega, analisa e abre o relatório', async ({ page }, 
   await expect(page.locator('#view-report')).toHaveClass(/active/, { timeout: 120_000 });   // análise automática, sem linha
   await expect(page.locator('#r-total')).toHaveText('0');                  // vídeo de teste não tem gado
   await page.click('#r-plus'); await expect(page.locator('#r-total')).toHaveText('1');
-  await page.click('#r-save');
-  await expect(page.locator('#history li')).toHaveCount(1);
+  await page.fill('#r-lot', 'Pasto Sul'); await page.click('#btn-report-back');
+  await expect(page.locator('#recent li')).toHaveCount(1); await page.reload(); await expect(page.locator('#recent li')).toContainText('Pasto Sul');
 });
 
 test('vídeo inválido mostra erro na tela (não fica escuro)', async ({ page }) => {
@@ -53,7 +53,7 @@ test('vídeo inválido mostra erro na tela (não fica escuro)', async ({ page })
 test('ao vivo: câmera abre e contagem inicia/finaliza', async ({ page }, info) => {
   test.skip(!!info.project.metadata?.noCamera, 'WebKit sem câmera falsa');
   await page.goto('/');
-  await page.click('#btn-live');
+  await page.click('#btn-live'); await page.click('#tips-ok');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 90_000 });
   const dims = await page.$eval('#video', v => [v.videoWidth, v.videoHeight]);
   expect(dims[0]).toBeGreaterThan(0);
@@ -67,7 +67,7 @@ test('ao vivo sem câmera/permissão mostra mensagem clara', async ({ browser, b
   const page = await ctx.newPage();
   await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' })); });
   await page.goto('/');
-  await page.click('#btn-live');
+  await page.click('#btn-live'); await page.click('#tips-ok');
   await expect(page.locator('.err-msg')).toContainText('câmera', { timeout: 90_000 });
   await ctx.close();
 });
@@ -91,7 +91,26 @@ test('vídeo longo (65 s) abre e é analisado até o relatório', async ({ page 
 
 test('não existe mais linha de contagem na tela', async ({ page }) => {
   await page.goto('/');
-  await page.click('#btn-live');
+  await page.click('#btn-live'); await page.click('#tips-ok');
   await expect(page.locator('#line-pos')).toHaveCount(0);
   await expect(page.locator('#btn-orient')).toHaveCount(0);
+});
+
+test('relatório: marcar touro, bezerro e o resto como vaca', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => Store.save({ id: 't1', date: Date.now(), mode: 'file', durMs: 9000, lot: 'Lote 1', note: '', expected: 5, extra: 0, events: [], animals: [1, 2, 3, 4, 5].map(n => ({ n, at: n * 1000, blob: null, species: 'bovino', size: n === 5 ? 'bezerro' : 'adulto', coat: 'clara' })) }));
+  await page.reload(); await page.locator('#recent button').first().click();
+  await expect(page.locator('#r-diff')).toContainText('Confere');
+  await page.locator('#r-seg button', { hasText: 'Touro' }).click(); await page.locator('#r-album button').nth(0).click(); await page.click('#r-rest');
+  expect(await page.locator('#r-kinds .k').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()))).toEqual(['Vacas 3', 'Touros 1', 'Bezerros 1', 'Pelo claro 5']);
+  await page.locator('#r-seg button', { hasText: 'Ver foto' }).click(); await page.locator('#r-album button').nth(1).click(); await page.click('#a-toggle');
+  await expect(page.locator('#r-total')).toHaveText('4'); await expect(page.locator('#r-diff')).toContainText('Faltam 1');
+});
+
+test('depois de abrir uma vez, funciona sem internet', async ({ page, context }, info) => {
+  test.skip(info.project.name !== 'Pixel 7', 'um aparelho basta');
+  await page.goto('/'); await expect(page.locator('#ai-state')).toContainText('IA pronta', { timeout: 90_000 });
+  await page.reload(); await expect(page.locator('#ai-state')).toContainText('IA pronta', { timeout: 90_000 });
+  await context.setOffline(true); await page.reload();
+  await expect(page.locator('#ai-state')).toContainText('IA pronta', { timeout: 90_000 });
 });

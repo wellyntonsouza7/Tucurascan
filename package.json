@@ -2,13 +2,12 @@
   "name": "tucurascan",
   "private": true,
   "scripts": {
-    "serve": "http-server -p 8080 -c-1",
+    "serve": "node tests/server.js",
     "test:unit": "node --test tests/unit.test.js",
     "test": "playwright test",
     "test:ui": "playwright test --ui"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "http-server": "^14.1.1"
+    "@playwright/test": "1.63.0"
   }
 }

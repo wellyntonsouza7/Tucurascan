@@ -1,16 +1,23 @@
 # TucuraScan
 
-PWA de contagem de rebanho com IA (TensorFlow.js + COCO-SSD). Conta ao vivo pela câmera ou a partir de um vídeo enviado, com linha de contagem ajustável, relatório, ajuste manual e histórico local.
+PWA gratuito que conta gado por vídeo, ao vivo ou enviado. Tudo roda no próprio aparelho: sem servidor, sem conta, sem API paga. Vídeos e fotos não saem do celular.
 
-Rodar local: `python3 -m http.server 8080` e abrir em `http://localhost:8080` (câmera exige HTTPS ou localhost).
+- Cada animal recebe um número e uma foto; toque para tirar da conta ou corrigir.
+- Pessoas são ignoradas. Espécie automática; bezerro é sugerido pelo tamanho; vaca e touro são marcados por você nas fotos.
+- Esperado x contado, qualidade da filmagem, imagem para WhatsApp, planilha CSV, PDF e histórico.
 
-## Testes em vários aparelhos
+## Arquivos
+`ai-worker.js` (IA em segundo plano), `decode.js` (saída do modelo), `tracker.js` (rastreio e contagem), `classify.js` (espécie, porte, pelagem), `app.js` (telas), `store.js` (IndexedDB), `report.js` (exportações), `_headers` (Netlify: libera vários núcleos do processador).
 
+## Rodar e testar
 ```bash
 npm install && npx playwright install chromium webkit firefox
-npm test                      # Pixel 7, Galaxy, iPhone/iPad, Safari (WebKit) e Firefox
+npm run serve        # http://localhost:8080
+npm run test:unit && npm test
 ```
-Roda também no GitHub Actions a cada push (`.github/workflows/tests.yml`). Cada teste confere: tela inicial visível, envio de vídeo até o relatório, câmera ao vivo e mensagens de erro na tela.
 
-## IA e licenças
-Detector: YOLOv8n (ONNX, 12 MB) executado no aparelho com onnxruntime-web (WebAssembly). Conta bois, vacas e bezerros (classes vaca/ovelha/cavalo do COCO) e ignora pessoas; cada animal recebe um número e é contado uma vez, sem linha de contagem. **Atenção:** os pesos do YOLOv8 (Ultralytics) são AGPL-3.0; para uso comercial fechado, troque por um modelo com licença permissiva (ex.: YOLOX, Apache-2.0) ou obtenha licença da Ultralytics. onnxruntime-web: MIT.
+## Licenças
+Detector YOLOX-tiny (Megvii, Apache-2.0), pesos em 16 bits. onnxruntime-web (MIT). Fonte Archivo (OFL-1.1).
+
+## Limites
+A contagem é uma estimativa. Gado amontoado, longe ou com a câmera mexendo aumenta o erro: confira as fotos antes de fechar negócio.

@@ -13,7 +13,7 @@ module.exports = defineConfig({
   expect: { timeout: 20_000 },
   retries: process.env.CI ? 1 : 0,
   reporter: [['list'], ['html', { open: 'never' }]],
-  webServer: { command: 'npx http-server -p 8080 -c-1 -s', url: 'http://localhost:8080', reuseExistingServer: true, stdout: 'ignore', stderr: 'ignore' },
+  webServer: { command: 'node tests/server.js', url: 'http://localhost:8080', reuseExistingServer: true, stdout: 'ignore', stderr: 'ignore' },
   use: { baseURL: 'http://localhost:8080', trace: 'off', screenshot: 'only-on-failure' },
   projects: [
     // Android

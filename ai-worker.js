@@ -1,0 +1,113 @@
+/* IA em segundo plano: detecta, rastreia, conta e fotografa cada animal, sem travar a tela.
+   Modelo: YOLOX-tiny (Apache-2.0), no próprio aparelho. Nada é enviado para fora. */
+importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js');
+
+const S = 416, STEP_FULL = 25;
+let session, input, counter, prevGray, band, sinceSeen, frames, photos, msAvg = 0, chain = Promise.resolve();
+const net = new OffscreenCanvas(S, S), nx = net.getContext('2d', { willReadFrequently: true });
+const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadFrequently: true });
+const buf = new Float32Array(3 * S * S);
+let stats, sid = 0;
+
+function reset() {
+  counter = new HerdCounter(); prevGray = null; band = null; sinceSeen = 0; frames = 0; photos = new Map();
+  stats = { n: 0, lum: 0, move: 0, crowd: 0, tiny: 0, withAnimals: 0 };
+}
+
+async function create(bytes, threads) {
+  ort.env.wasm.wasmPaths = new URL('vendor/ort/', self.location.href).href;
+  ort.env.wasm.numThreads = threads;
+  return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+}
+async function init() {
+  const res = await fetch('models/yolox-tiny.onnx'); if (!res.ok) throw new Error('Não consegui baixar a IA. Verifique a internet.');
+  const total = 10.2e6, rd = res.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; postMessage({ type: 'progress', p: Math.min(0.85, got / total * 0.85) }); }
+  const bytes = new Uint8Array(got); let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
+  const threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
+  session = await create(bytes, threads);
+  input = session.inputNames[0];
+  await infer(); const t = performance.now(); await infer(); msAvg = performance.now() - t;
+  reset(); postMessage({ type: 'ready', threads, ms: Math.round(msAvg) });
+}
+async function infer() {
+  const r = await session.run({ [input]: new ort.Tensor('float32', buf, [1, 3, S, S]) });
+  return r[session.outputNames[0]].data;
+}
+async function detectTile(bmp, x, y, side) {
+  const W = bmp.width, H = bmp.height, k = S / side, w = Math.min(side, W - x), h = Math.min(side, H - y);
+  nx.fillStyle = 'rgb(114,114,114)'; nx.fillRect(0, 0, S, S); nx.drawImage(bmp, x, y, w, h, 0, 0, w * k, h * k);
+  const d = nx.getImageData(0, 0, S, S).data, P = S * S;
+  for (let i = 0, j = 0; i < P; i++, j += 4) { buf[i] = d[j + 2]; buf[P + i] = d[j + 1]; buf[2 * P + i] = d[j]; }   // BGR 0..255
+  return decodeYolox(await infer(), S, k, x, y);
+}
+/** Zoom automático: recortes quadrados onde está o gado, em vez da imagem inteira reduzida. */
+async function detect(bmp) {
+  const W = bmp.width, H = bmp.height, short = Math.min(W, H), long = Math.max(W, H); let raw = [];
+  const full = () => detectTile(bmp, 0, 0, long);
+  if (long / short < 1.2) raw = await full();
+  else if (H > W) {
+    if (band === null || frames % STEP_FULL === 0) { const f = await full(); const c = center(f); if (c !== null) band = c; }
+    const y = Math.max(0, Math.min(H - W, Math.round((band ?? H / 2) - W / 2))); raw = await detectTile(bmp, 0, y, W);
+    const c = center(raw); if (c !== null) { band = band === null ? c : band * 0.8 + c * 0.2; sinceSeen = 0; } else if (++sinceSeen > 8) { band = null; sinceSeen = 0; }
+  } else if (msAvg < 320) raw = (await detectTile(bmp, 0, 0, H)).concat(await detectTile(bmp, W - H, 0, H));
+  else raw = await full();
+  return mergeDetections(raw);
+}
+const center = d => { let s = 0, w = 0; for (const a of d) if (!a.person && a.score > 0.25) { s += (a.box[1] + a.box[3]) / 2 * a.score; w += a.score; } return w ? s / w : null; };
+
+/** Cor do dorso, ignorando grama. */
+function coatRGB(data, sw, sh, d) {
+  const x0 = Math.max(0, (d.x + d.w * .3) * sw | 0), x1 = Math.min(sw, Math.ceil((d.x + d.w * .75) * sw)), y0 = Math.max(0, (d.y + d.h * .18) * sh | 0), y1 = Math.min(sh, Math.ceil((d.y + d.h * .5) * sh));
+  const px = []; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const j = (y * sw + x) * 4, r = data[j], g = data[j + 1], b = data[j + 2]; if (!(g > r + 6 && g > b + 25)) px.push([r + g + b, r, g, b]); }
+  if (px.length < 4) return null;
+  px.sort((a, b) => a[0] - b[0]); const m = px[Math.floor(px.length * .55)][0]; let n = 0, s = [0, 0, 0];
+  for (const p of px) if (Math.abs(p[0] - m) <= 60) { n++; s[0] += p[1]; s[1] += p[2]; s[2] += p[3]; }
+  return s.map(v => v / n);
+}
+async function snap(bmp, t) {
+  const old = photos.get(t.id), d = t.src, q = d.score * (t.cut ? .5 : 1) * Math.min(1, d.w / d.h);
+  if (old && (old.n >= 4 || q < old.q * 1.12)) return;
+  const W = bmp.width, H = bmp.height, cx = (d.x + d.w / 2) * W, cy = (d.y + d.h / 2) * H, side = Math.min(W, H, Math.max(d.w * W, d.h * H) * 1.18);
+  const x = Math.max(0, Math.min(W - side, cx - side / 2)), y = Math.max(0, Math.min(H - side, cy - side / 2));
+  photos.set(t.id, { q, n: (old?.n || 0) + 1, blob: old?.blob });
+  const c = new OffscreenCanvas(176, 176); c.getContext('2d').drawImage(bmp, x, y, side, side, 0, 0, 176, 176);
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: .72 }); photos.get(t.id).blob = blob;
+}
+
+async function frame({ bmp, t }) {
+  const t0 = performance.now(), W = bmp.width, H = bmp.height, aspect = H / W;
+  // movimento da câmera + brilho, numa miniatura
+  const gw = 72, gh = Math.max(24, Math.round(72 * aspect)); small.width = gw; small.height = gh; sx.drawImage(bmp, 0, 0, gw, gh);
+  const gd = sx.getImageData(0, 0, gw, gh).data, gray = new Uint8Array(gw * gh); let lum = 0;
+  for (let i = 0; i < gray.length; i++) { gray[i] = gd[i * 4] * .3 + gd[i * 4 + 1] * .59 + gd[i * 4 + 2] * .11; lum += gray[i]; }
+  const shift = prevGray && prevGray.length === gray.length ? estimateShift(prevGray, gray, gw, gh) : { dx: 0, dy: 0 }; prevGray = gray;
+  const { animals, people } = await detect(bmp);
+  const norm = a => ({ x: a.box[0] / W, y: a.box[1] / H, w: (a.box[2] - a.box[0]) / W, h: (a.box[3] - a.box[1]) / H, score: a.score, cls: a.cls });
+  const dets = animals.map(norm), ppl = people.map(norm);
+  const sw = 360, sh = Math.round(360 * aspect); small.width = sw; small.height = sh; sx.drawImage(bmp, 0, 0, sw, sh);
+  const sd = sx.getImageData(0, 0, sw, sh).data; for (const d of dets) if (d.score >= .15) d.rgb = coatRGB(sd, sw, sh, d);
+  const added = counter.update(dets, t, shift, aspect, ppl); frames++;
+  const vis = counter.visible; await Promise.all(vis.filter(v => v.counted).map(v => snap(bmp, v)));
+  // sinais de qualidade da filmagem
+  const strong = dets.filter(d => d.score > .4); stats.n++; stats.lum += lum / gray.length; stats.move += Math.hypot(shift.dx, shift.dy);
+  if (strong.length) { stats.withAnimals++; let ov = 0; for (const a of strong) if (strong.some(b => b !== a && iou(a, b) > .12)) ov++; stats.crowd += ov / strong.length; stats.tiny += strong.filter(a => Math.max(a.w * W, a.h * H) < Math.min(W, H) * .07).length / strong.length; }
+  bmp.close(); const ms = performance.now() - t0; msAvg = msAvg * .9 + ms * .1;
+  postMessage({ type: 'result', sid, t, ms, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, inFrame: strong.length,
+    added: added.map(a => a.id), people: ppl, lum: lum / gray.length, move: Math.hypot(shift.dx, shift.dy),
+    tracks: vis.map(v => ({ key: v.tmp, id: v.id, counted: v.counted, x: v.src.x, y: v.src.y, w: v.src.w, h: v.src.h, vx: v.vx, vy: v.vy / aspect })) });
+}
+
+async function finish() {
+  const T = counter.all.slice().sort((a, b) => a.id - b.id), kinds = classify(T);
+  const n = Math.max(1, stats.n), wa = Math.max(1, stats.withAnimals);
+  postMessage({ type: 'done', sid, count: counter.count, doubtful: counter.doubtful, peak: counter.peak, events: counter.events,
+    quality: { lum: stats.lum / n, move: stats.move / n, crowd: stats.crowd / wa, tiny: stats.tiny / wa, frames: stats.n },
+    animals: T.map((t, i) => ({ n: t.id, at: t.countedAt, blob: photos.get(t.id)?.blob || null, species: kinds[i].species, size: kinds[i].size, coat: kinds[i].coat })) });
+}
+
+onmessage = e => {
+  const m = e.data;
+  chain = chain.then(() => { if (m.sid) sid = m.sid; return m.type === 'init' ? init() : m.type === 'reset' ? reset() : m.type === 'frame' ? frame(m) : m.type === 'finish' ? finish() : null; })
+    .catch(err => postMessage({ type: 'error', sid: m.sid, stage: m.type, message: String(err?.message || err) }));
+};

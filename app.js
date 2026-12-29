@@ -1,303 +1,244 @@
 (() => {
-  const $ = id => document.getElementById(id);
-  const views = ['home', 'scan', 'report'];
-  const show = v => views.forEach(n => $('view-' + n).classList.toggle('active', n === v));
-  const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600); };
-
-  const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
-  const detector = new AnimalDetector.Detector();
-  // Sem linha: cada animal é contado uma vez, quando confirmado em vários quadros. Pessoas nunca entram.
-  const counter = new HerdCounter({ minHits: 5, maxMiss: 3000 });
-  const CONF = 0.3;                      // confiança mínima da IA
-  const STEP = 0.3;                      // vídeo enviado: analisa 1 quadro a cada 0,3 s de vídeo
-
-  let modelPromise = null, ready = false;
-  let mode = 'live';                     // 'live' | 'file'
-  let running = false, stream = null, fileUrl = null, token = 0;
-  let startedAt = 0, peak = 0, confSum = 0, confN = 0, lastSnap = '', lastNow = 0, lastPeople = [], session = null;
-
-  /* ---------- histórico ---------- */
-  const KEY = 'tucurascan.history.v1';
-  const loadHist = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
-  const saveHist = h => { try { localStorage.setItem(KEY, JSON.stringify(h.slice(0, 30))); } catch { toast('Sem espaço para salvar'); } };
-  function renderHistory() {
-    const h = loadHist(), ul = $('history');
-    ul.innerHTML = '';
-    $('history-empty').hidden = h.length > 0;
-    $('btn-clear').hidden = h.length === 0;
-    h.forEach((r, i) => {
-      const li = document.createElement('li');
-      li.innerHTML = `<img alt="" src="${r.snap || ''}"><div class="n">${r.total}</div>
-        <div class="m"><b></b><span>${new Date(r.date).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${r.mode === 'live' ? 'Ao vivo' : 'Vídeo'}</span></div>
-        <button class="del" aria-label="Apagar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
-      li.querySelector('b').textContent = r.note || 'Contagem de rebanho';
-      li.querySelector('.del').onclick = () => { const x = loadHist(); x.splice(i, 1); saveHist(x); renderHistory(); };
-      ul.appendChild(li);
-    });
+  const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+  const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
+  const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
+  let lot = null, view = 'home', wantLive = false;
+  const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
+  function show(v) {
+    view = v; for (const n of ['home', 'history', 'scan', 'report']) $('view-' + n).classList.toggle('active', n === v);
+    document.body.className = v === 'scan' || v === 'report' ? v : ''; document.querySelectorAll('.nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === v));
+    document.querySelector('meta[name=theme-color]').content = v === 'scan' ? '#000000' : '#eef0ea'; scrollTo(0, 0);
+    if (v === 'home' || v === 'history') renderLots();
   }
-  $('btn-clear').onclick = () => { if (confirm('Apagar todo o histórico?')) { saveHist([]); renderHistory(); } };
+  document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => show(b.dataset.nav));
 
-
-  /* ---------- modelo de IA ---------- */
-  const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
-  function loadModel() {
-    if (ready) return Promise.resolve();
-    if (modelPromise) return modelPromise;
-    modelPromise = withTimeout(detector.load(p => { const b = $('loading-bar'); if (b) b.style.width = Math.round(p * 100) + '%'; }), 120000,
-      'Demorou demais para baixar a IA. Verifique a internet e tente de novo.')
-      .then(() => { ready = true; })
-      .catch(e => { modelPromise = null; throw e; });
-    return modelPromise;
-  }
-
-  /* ---------- erros visíveis (nada de tela escura sem explicação) ---------- */
-  function showError(msg) {
-    console.error(msg); token++; running = false; cancelAnimationFrame(rafId);
-    const l = $('loading'); l.hidden = false;
-    l.innerHTML = '<p class="err-title">Algo deu errado</p><p class="err-msg"></p><button class="chip" id="err-back">Voltar</button>';
-    l.querySelector('.err-msg').textContent = msg;
-    $('err-back').onclick = () => { restoreLoading(); leaveScan(); };
-  }
-  function restoreLoading() {
-    $('loading').innerHTML = '<div class="spinner"></div><p id="loading-text">Carregando IA…</p><div class="bar"><div id="loading-bar"></div></div>';
-    $('loading').hidden = true;
-  }
-  addEventListener('error', e => { if ($('view-scan').classList.contains('active')) showError('Erro inesperado: ' + (e.message || 'desconhecido')); });
-  addEventListener('unhandledrejection', e => { if ($('view-scan').classList.contains('active') && !$('loading').hidden) showError(String(e.reason?.message || e.reason)); });
-
-  /* ---------- fluxo de telas ---------- */
-  let rafId = 0;
-  function setStatus(txt, live) { $('status-text').textContent = txt; $('status').classList.toggle('live', !!live); }
-  function setCount(n, pop) {
-    const el = $('count'); el.textContent = n;
-    if (pop) { el.classList.add('pop'); setTimeout(() => el.classList.remove('pop'), 160); }
-  }
-  const setInfo = (inFrame) => { $('info').textContent = running ? `No quadro agora: ${inFrame} · pessoas são ignoradas` : ''; };
-
-  async function openScan(m, file) {
-    mode = m; resetSession(); show('scan');
-    $('hint').textContent = m === 'live' ? 'Aponte para o gado e toque no botão vermelho para começar.' : 'Preparando o vídeo…';
-    $('btn-start').hidden = m === 'file';
-    restoreLoading(); $('loading').hidden = false;
-    try {
-      const setText = t => { const el = $('loading-text'); if (el) el.textContent = t; };
-      setText(m === 'live' ? 'Carregando IA e câmera…' : 'Abrindo vídeo e carregando IA… vídeos grandes podem levar um pouco');
-      await Promise.all([loadModel(), m === 'live' ? startCamera() : openFile(file)]);
-      $('loading').hidden = true; setStatus('Pronto', false); drawOverlay();
-      if (m === 'file') analyzeFile();
-    } catch (e) {
-      const msg = e.name === 'NotAllowedError' ? 'Permita o acesso à câmera nas configurações do navegador e tente de novo.'
-        : e.name === 'NotFoundError' ? 'Nenhuma câmera encontrada neste aparelho.'
-        : (e.message || 'Erro ao iniciar');
-      showError(msg);
-    }
-  }
-
-  function openFile(f) {
-    if (fileUrl) URL.revokeObjectURL(fileUrl);
-    fileUrl = URL.createObjectURL(f);             // não copia o arquivo para a memória
-    video.loop = false; video.muted = true; video.defaultMuted = true; video.setAttribute('playsinline', '');
-    video.preload = 'auto'; video.src = fileUrl; video.load();
-    return new Promise((res, rej) => {
-      let settled = false;
-      const ok = () => {
-        if (settled || !(video.videoWidth > 0)) return; settled = true; clearTimeout(timer);
-        // iPhone/Safari só prepara os quadros depois de um "play": faz um play/pause rápido
-        const p = video.play(); let fin = false;
-        const back = () => { if (fin) return; fin = true; try { video.pause(); video.currentTime = 0; } catch { } fitCanvas(); res(); };
-        if (p && p.then) { p.then(back, back); setTimeout(back, 1500); } else back();
+  /* ---------- IA (worker) ---------- */
+  const AI = (() => {
+    let w, ready, resolve, reject, progress = 0; const api = { ms: 0, busy: false, onresult: null, ondone: null, onerror: null };
+    api.load = () => ready ||= new Promise((res, rej) => {
+      resolve = res; reject = rej;
+      if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') return rej(new Error('Este navegador é antigo para a IA. Atualize o celular (iPhone: iOS 16.4 ou mais novo).'));
+      w = new Worker('ai-worker.js'); w.onerror = e => { e.preventDefault?.(); fail('A IA não abriu: ' + (e.message || 'verifique a internet')); };
+      w.onmessage = ({ data: m }) => {
+        if (m.type === 'progress') { progress = m.p; paint(); }
+        else if (m.type === 'ready') { api.ms = m.ms; api.threads = m.threads; progress = 1; api.ok = true; paint(); resolve(); }
+        else if (m.sid && m.sid !== sid) return;
+        else if (m.type === 'result') { api.busy = false; api.ms = api.ms * .8 + m.ms * .2; api.onresult?.(m); }
+        else if (m.type === 'done') api.ondone?.(m);
+        else if (m.type === 'error') { api.busy = false; if (m.stage === 'init') fail(/fetch|network|load/i.test(m.message) ? 'Não consegui baixar a IA. Verifique a internet.' : m.message); else api.onerror?.(m); }
       };
-      ['loadedmetadata', 'loadeddata', 'canplay'].forEach(ev => video.addEventListener(ev, ok));
-      video.onerror = () => { if (!settled) { settled = true; clearTimeout(timer); rej(new Error('Não consegui abrir este vídeo. Tente outro (de preferência MP4 ou MOV do iPhone).')); } };
-      const timer = setTimeout(() => { if (!settled) { settled = true; rej(new Error('O vídeo demorou demais para abrir (mais de 3 minutos). Tente de novo ou use um vídeo mais curto.')); } }, 180000);
-      if (video.readyState >= 1) ok();
+      w.postMessage({ type: 'init' });
     });
-  }
+    function fail(msg) { w?.terminate(); reject(new Error(msg)); ready = null; $('ai-state').textContent = ''; }
+    function paint() { const p = Math.round(progress * 100); $('ai-state').textContent = api.ok ? 'IA pronta. Conta mesmo sem internet.' : `Baixando a IA (só na primeira vez): ${p}%`; const n = document.querySelector('.load-num'); if (n) { n.textContent = p + '%'; document.querySelector('.load-bar i').style.width = p + '%'; } }
+    api.paint = paint; api.send = (m, tr) => w.postMessage(m, tr || []);
+    return api;
+  })();
 
-  async function startCamera() {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Câmera indisponível neste navegador (use HTTPS).');
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
-    });
-    video.srcObject = stream; video.loop = false;
-    await video.play();
-    fitCanvas();
-  }
+  /* ---------- carregamento e erros ---------- */
+  function loading(text) { const l = $('loading'); l.innerHTML = '<span class="load-num">0%</span><div class="load-bar"><i></i></div>'; l.append(el('p', '', text)); l.hidden = false; const b = el('button', 'link', 'Cancelar'); b.style.color = '#fff'; b.style.textAlign = 'left'; b.onclick = leaveScan; l.append(b); AI.paint(); }
+  function showError(msg) { stopMedia(); const l = $('loading'); l.replaceChildren(el('p', 'err-title', 'Não deu para continuar')); const p = el('p', 'err-msg', msg), b = el('button', 'btn', 'Voltar'); b.id = 'err-back'; b.onclick = leaveScan; l.append(p, b); l.hidden = false; }
 
-  function stopMedia() {
-    token++; cancelAnimationFrame(rafId); running = false;
-    video.pause();
-    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-    video.srcObject = null;
-    if (fileUrl) { URL.revokeObjectURL(fileUrl); fileUrl = null; }
-    video.removeAttribute('src');
-  }
-  function leaveScan() { stopMedia(); $('btn-start').classList.remove('running'); show('home'); renderHistory(); }
+  /* ---------- sessão ---------- */
+  let sid = 0, run = null, stream = null, fileUrl = null, wake = null, audio = null;
+  const S = () => Store.settings();
+  function tick() { const s = S(); if (s.vibrate) navigator.vibrate?.(25); if (!s.sound || !audio) return; const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = 1150; o.type = 'triangle'; g.gain.setValueAtTime(.16, t); g.gain.exponentialRampToValueAtTime(.001, t + .09); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .1); }
+  const setCount = n => { $('count').textContent = n; };
+  const hint = (t, warn) => { $('hint').textContent = t; $('hint').classList.toggle('warn', !!warn); };
 
-  function resetSession() {
-    counter.reset(); peak = 0; confSum = 0; confN = 0; lastSnap = ''; lastNow = 0; lastPeople = [];
-    setCount(0); setInfo(0); $('progress').hidden = true; $('progress-bar').style.width = '0';
+  function begin(mode) {
+    run = { sid: ++sid, mode, on: false, tracks: new Map(), people: [], extra: 0, count: 0, next: 0, t0: 0, last: null, finishing: false };
+    setCount(0); $('info').textContent = mode === 'live' ? 'Aponte para o gado' : 'Preparando'; $('info-main').textContent = 'cabeças'; $('scrub').hidden = mode === 'live'; $('scrub-bar').style.transform = 'scaleX(0)'; $('scrub-ticks').replaceChildren();
+    $('btn-start').classList.toggle('running', mode === 'file'); $('btn-start').setAttribute('aria-label', mode === 'live' ? 'Começar a contar' : 'Terminar agora'); $('btn-torch').hidden = true; hint('');
+    try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { }
   }
-
-  /* ---------- canvas ---------- */
-  function fitCanvas() {
-    const r = $('stage').getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
-    canvas.width = r.width * dpr; canvas.height = r.height * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  addEventListener('resize', () => { if ($('view-scan').classList.contains('active')) { fitCanvas(); drawOverlay(); } });
-
-  // área do vídeo dentro do canvas (object-fit: contain)
-  function videoRect() {
-    const W = canvas.clientWidth, H = canvas.clientHeight, vw = video.videoWidth || 16, vh = video.videoHeight || 9;
-    const s = Math.min(W / vw, H / vh), w = vw * s, h = vh * s;
-    return { x: (W - w) / 2, y: (H - h) / 2, w, h };
-  }
-  function box(g, r, b, col, lw, label, dark) {
-    const x = r.x + b.x * r.w, y = r.y + b.y * r.h, w = b.w * r.w, h = b.h * r.h;
-    g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, 6); else g.rect(x, y, w, h); g.stroke();
-    if (label) { g.font = '700 11px Inter,sans-serif'; const tw = g.measureText(label).width + 8; g.fillStyle = col; g.fillRect(x, y - 16, tw, 16); g.fillStyle = dark || '#10200f'; g.fillText(label, x + 4, y - 4); }
-  }
-  function drawOverlay() {
-    ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
-    const r = videoRect();
-    for (const p of lastPeople) box(ctx, r, p, '#ff6b57', 2, 'pessoa', '#fff');
-    for (const t of counter.tracks) {
-      if (t.lastSeen !== lastNow) continue;
-      box(ctx, r, t.box, t.counted ? '#7ddc8a' : '#ffffff', t.counted ? 2.5 : 1.5, t.counted ? '#' + t.id : '');
-    }
-  }
-
-  /* ---------- detecção ---------- */
-  async function step(now) {
-    const r = await detector.detect(video, video.videoWidth, video.videoHeight, { conf: CONF });
-    const dets = r.animals;
-    lastNow = now; lastPeople = r.people;
-    const newly = counter.update(dets, now);
-    if (dets.length > peak) { peak = dets.length; lastSnap = snapshot(); }
-    dets.forEach(d => { confSum += d.score; confN++; });
-    if (newly) { setCount(counter.count, true); navigator.vibrate?.(30); }
-    setInfo(dets.length); drawOverlay();
-  }
-
-  async function liveLoop(tk) {
-    while (running && tk === token) {
-      if (video.readyState >= 2) { try { await step(performance.now() - startedAt); } catch (e) { console.warn(e); } }
-      await new Promise(r => rafId = requestAnimationFrame(r));
-    }
-  }
-
-  // espera o quadro do vídeo realmente aparecer depois de "pular" para um instante
-  function seekTo(t) {
-    return new Promise(res => {
-      let done = false; const fin = () => { if (!done) { done = true; res(); } };
-      video.addEventListener('seeked', () => { if (video.requestVideoFrameCallback) { video.requestVideoFrameCallback(fin); setTimeout(fin, 500); } else setTimeout(fin, 150); }, { once: true });
-      setTimeout(fin, 4000);
-      video.currentTime = t;
-    });
-  }
-
-  async function analyzeFile() {
-    const tk = ++token; running = true; startedAt = performance.now();
-    setStatus('Analisando', true); $('hint').textContent = 'A IA está contando os animais do vídeo…';
-    $('progress').hidden = false;
-    const dur = video.duration || 0, t0 = performance.now(); let n = 0;
+  async function openScan(mode, file) {
+    begin(mode); show('scan'); loading(mode === 'live' ? 'Abrindo a câmera e preparando a IA' : 'Abrindo o vídeo e preparando a IA'); const me = run;
     try {
-      for (let t = 0; t < dur && tk === token; t += STEP) {
-        await seekTo(Math.min(t, dur - 0.05));
-        if (tk !== token) return;
-        await step(t * 1000); n++;
-        $('progress-bar').style.width = (t / dur * 100) + '%';
-        const left = Math.max(0, Math.round(((performance.now() - t0) / n) * ((dur - t) / STEP) / 1000));
-        $('hint').textContent = `Analisando… faltam cerca de ${left}s`;
-      }
-      if (tk === token) finish(dur * 1000);
-    } catch (e) { if (tk === token) showError(e.message || 'Erro ao analisar o vídeo'); }
+      await Promise.all([AI.load(), mode === 'live' ? startCamera() : openFile(file)]);
+      if (run !== me) return; $('loading').hidden = true; fit(); requestAnimationFrame(draw); lockScreen();
+      if (mode === 'file') startFile(); else hint('Celular parado e alto. Toque no vermelho para contar.');
+    } catch (e) {
+      if (run !== me) return;
+      showError(e.name === 'NotAllowedError' ? 'A câmera está bloqueada. Libere a câmera para este site nos ajustes do navegador e tente de novo.' : e.name === 'NotFoundError' ? 'Nenhuma câmera encontrada neste aparelho.' : e.message || 'Erro ao iniciar');
+    }
+  }
+  function openFile(f) {
+    fileUrl = URL.createObjectURL(f); video.muted = true; video.defaultMuted = true; video.loop = false; video.preload = 'auto'; video.src = fileUrl; video.load();
+    return new Promise((res, rej) => {
+      let done = false; const evs = ['loadedmetadata', 'loadeddata', 'canplay'];
+      const end = (fn, a) => { if (done) return; done = true; clearTimeout(tm); evs.forEach(e => video.removeEventListener(e, ok)); video.onerror = null; fn(a); };
+      const ok = () => { if (video.videoWidth > 0) end(res); }; evs.forEach(e => video.addEventListener(e, ok));
+      video.onerror = () => end(rej, new Error('Não consegui abrir este vídeo. Use um vídeo MP4 ou gravado pelo próprio celular.'));
+      const tm = setTimeout(() => end(rej, new Error('O vídeo demorou demais para abrir. Tente de novo ou use um trecho mais curto.')), 180000); ok();
+    });
+  }
+  async function startCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('A câmera só funciona em endereço seguro (https).');
+    const me = run, s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    if (run !== me) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s; video.srcObject = s; await video.play(); const tr = s.getVideoTracks()[0]; if (tr.getCapabilities?.().torch) { $('btn-torch').hidden = false; let on = false; $('btn-torch').onclick = () => tr.applyConstraints({ advanced: [{ torch: on = !on }] }).catch(() => { }); }
+  }
+  async function lockScreen() { try { wake = await navigator.wakeLock?.request('screen'); } catch { } }
+  function stopMedia() { run = null; video.pause(); video.onended = null; stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.removeAttribute('src'); video.load(); if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = null; wake?.release?.().catch(() => { }); wake = null; }
+  function leaveScan() { stopMedia(); $('loading').hidden = true; show('home'); }
+
+  /* envia o quadro atual para a IA (reduzido: lado menor até 720) */
+  async function sendFrame(t) {
+    const me = run, W = video.videoWidth, H = video.videoHeight; if (!W || AI.busy) return; AI.busy = true;
+    try { const k = Math.min(1, 720 / Math.min(W, H)), w = Math.round(W * k), h = Math.round(H * k); if (grab.width !== w || grab.height !== h) { grab.width = w; grab.height = h; } gx.drawImage(video, 0, 0, w, h); const bmp = await createImageBitmap(grab); if (run !== me) { bmp.close(); AI.busy = false; return; } AI.send({ type: 'frame', bmp, t, sid: me.sid }, [bmp]); }
+    catch (e) { AI.busy = false; console.warn(e); }
+  }
+  AI.onresult = m => {
+    if (!run || !run.on && !run.finishing) return; const now = performance.now(), T = new Map();
+    for (const k of m.tracks) { const p = run.tracks.get(k.key); T.set(k.key, { ...k, at: now, dx: p ? p.sx : k.x, dy: p ? p.sy : k.y, dw: p ? p.sw : k.w, dh: p ? p.sh : k.h, sx: p ? p.sx : k.x, sy: p ? p.sy : k.y, sw: p ? p.sw : k.w, sh: p ? p.sh : k.h, born: k.counted ? (p?.counted ? p.born : now) : 0 }); }
+    run.tracks = T; run.people = m.people; run.count = m.count;
+    if (m.added.length) { setCount(run.count + run.extra); const c = $('count').parentNode; c.classList.remove('hit'); void c.offsetWidth; c.classList.add('hit'); tick(); if (run.mode === 'file' && video.duration) for (const _ of m.added) { const i = el('i'); i.style.left = m.t / 10 / video.duration + '%'; $('scrub-ticks').append(i); } }
+    $('info').textContent = `${m.inFrame} na tela agora`;
+    // orientação ao vivo
+    run.calm = (run.calm || 0) * .8 + m.move * .2;
+    if (run.mode === 'live') m.lum < 45 ? hint('Está escuro. Chegue mais luz ou ligue a lanterna.', true) : run.calm > .035 ? hint('Câmera mexendo demais. Segure firme.', true) : m.inFrame > 14 ? hint('Muito amontoado. Deixe passar aos poucos.', true) : m.inFrame === 0 ? hint('Procurando gado') : hint('Contando');
+    if (run.mode === 'file') pump();
+  };
+  AI.onerror = m => { console.warn(m); if (!run) return; if (m.stage === 'finish') return showError('A IA falhou ao fechar a contagem. Tente de novo.'); run.fails = (run.fails || 0) + 1; if (run.fails > 5) showError('A IA parou de responder neste aparelho. Feche outros aplicativos e tente de novo.'); else if (run.mode === 'file') pump(); };
+
+  /* ---------- vídeo enviado: toca e analisa junto; pausa só se a IA ficar para trás ---------- */
+  function startFile() {
+    run.on = true; AI.send({ type: 'reset', sid: run.sid }); AI.busy = false; run.next = 0; hint('Contando');
+    run.rate = Math.max(.5, Math.min(3, (STEP * 1000) / Math.max(40, AI.ms * 1.25))); video.currentTime = 0; video.playbackRate = run.rate; run.wall = performance.now();
+    video.onended = () => { if (run) { run.ended = true; pump(); } };
+    play(); watch(); run.guard = setTimeout(checkStall, 4000);
+  }
+  function play() { const p = video.play(); p?.catch(e => { if (run && e.name === 'NotAllowedError') seekMode(); }); }
+  function watch() {
+    const me = run, cb = () => { if (run !== me || me.seek) return; onVideoFrame(); arm(); };
+    const arm = () => video.requestVideoFrameCallback ? video.requestVideoFrameCallback(cb) : requestAnimationFrame(cb); arm();
+  }
+  function onVideoFrame() {
+    if (!run?.on || run.finishing) return; const t = video.currentTime; if (video.duration) $('scrub-bar').style.transform = `scaleX(${t / video.duration})`;
+    if (t + .001 < run.next) return;
+    if (AI.busy) { if (!video.paused) { video.pause(); run.held = true; run.rate = Math.max(.4, run.rate * .93); } return; }
+    run.next = Math.max(run.next + STEP, t + STEP * .5); run.seen = performance.now(); sendFrame(t * 1000);
+  }
+  function pump() {
+    if (!run || run.mode !== 'file' || run.finishing || run.seek) return;
+    if (run.ended) { if (!AI.busy) finish(); return; }
+    if (run.held) { run.held = false; onVideoFrame(); video.playbackRate = run.rate; play(); } else if (run.rate < 3 && AI.ms < STEP * 700 / run.rate) { run.rate = Math.min(3, run.rate * 1.02); video.playbackRate = run.rate; }
+    const left = Math.max(0, Math.round((video.duration - video.currentTime) * (performance.now() - run.wall) / 1000 / Math.max(.5, video.currentTime))); if (video.currentTime > 2) hint(left > 1 ? `Contando, faltam ${left} s` : 'Fechando a conta');
+  }
+  // plano B (modo de pouca energia do iPhone não deixa o vídeo tocar): avança quadro a quadro
+  function checkStall() { if (run?.mode === 'file' && run.on && !run.seen) seekMode(); }
+  async function seekMode() {
+    if (!run || run.seek) return; const me = run; me.seek = true; video.pause();
+    for (let t = me.next; t < video.duration && run === me && !me.finishing; t += STEP) {
+      await new Promise(r => { let d = 0; const f = () => { if (!d) { d = 1; r(); } }; video.addEventListener('seeked', () => setTimeout(f, 60), { once: true }); setTimeout(f, 3000); video.currentTime = t; });
+      while (AI.busy && run === me) await new Promise(r => setTimeout(r, 15)); if (run !== me) return; $('scrub-bar').style.transform = `scaleX(${t / video.duration})`; await sendFrame(t * 1000); hint(`Contando ${Math.round(t / video.duration * 100)}%`);
+    }
+    while (AI.busy && run === me) await new Promise(r => setTimeout(r, 15)); if (run === me) finish();
   }
 
-  function startLive() {
-    if (running) return;
-    running = true; startedAt = performance.now();
-    $('btn-start').classList.add('running'); setStatus('Contando', true);
-    $('hint').textContent = 'Toque no botão para finalizar.';
-    liveLoop(++token);
+  /* ---------- ao vivo ---------- */
+  async function startLive() {
+    run.on = true; run.t0 = performance.now(); AI.send({ type: 'reset', sid: run.sid }); AI.busy = false; $('btn-start').classList.add('running'); $('btn-start').setAttribute('aria-label', 'Terminar contagem'); const me = run; let last = -1e9;
+    (function loop() { if (run !== me || !me.on) return; const n = performance.now(); if (!AI.busy && n - last >= STEP * 1000 - 8 && video.readyState >= 2) { last = n; sendFrame(n - me.t0); } requestAnimationFrame(loop); })();
   }
+  function finish() { if (!run || run.finishing) return; run.finishing = true; run.on = false; run.dur = run.mode === 'file' ? video.currentTime * 1000 : performance.now() - run.t0; video.pause(); hint('Fechando a conta'); AI.send({ type: 'finish', sid: run.sid }); }
+  AI.ondone = async m => {
+    if (!run) return; const r = run; lot = { id: 'l' + Date.now(), date: Date.now(), mode: r.mode, durMs: r.dur, lot: '', note: '', expected: null, extra: r.extra, animals: m.animals, events: m.events.map(e => e.t), doubtful: m.doubtful, peak: m.peak, quality: m.quality };
+    stopMedia(); openReport(lot); try { await Store.save(lot); navigator.storage?.persist?.(); } catch { toast('Sem espaço para guardar no aparelho'); }
+  };
 
-  function snapshot() {
-    const c = document.createElement('canvas'), s = 480 / (video.videoWidth || 480);
-    c.width = 480; c.height = Math.round((video.videoHeight || 270) * s);
-    const g = c.getContext('2d'); g.drawImage(video, 0, 0, c.width, c.height);
-    const r = { x: 0, y: 0, w: c.width, h: c.height };
-    for (const t of counter.tracks) if (t.lastSeen === lastNow) box(g, r, t.box, t.counted ? '#7ddc8a' : '#fff', 2, '');
-    for (const p of lastPeople) box(g, r, p, '#ff6b57', 2, '');
-    return c.toDataURL('image/jpeg', 0.6);
-  }
-
-  function finish(durMs) {
-    if (!lastSnap) lastSnap = snapshot();
-    session = {
-      total: counter.count, date: Date.now(), mode, durMs: durMs ?? (performance.now() - startedAt), peak,
-      conf: confN ? confSum / confN : 0, events: counter.events.map(e => e.t), snap: lastSnap, note: ''
-    };
-    stopMedia(); $('btn-start').classList.remove('running');
-    openReport();
+  /* ---------- desenho: cada animal contado leva seu brinco ---------- */
+  function fit() { const r = $('stage').getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); canvas.width = r.width * d; canvas.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); }
+  addEventListener('resize', () => { if (view === 'scan') fit(); });
+  function draw() {
+    if (!run) return; requestAnimationFrame(draw); const W = canvas.clientWidth, H = canvas.clientHeight, vw = video.videoWidth || 9, vh = video.videoHeight || 16, s = Math.min(W / vw, H / vh), w = vw * s, h = vh * s, ox = (W - w) / 2, oy = (H - h) / 2, now = performance.now(); ctx.clearRect(0, 0, W, H);
+    for (const k of run.tracks.values()) {
+      const e = .28; k.sx += (k.x - k.sx) * e; k.sy += (k.y - k.sy) * e; k.sw += (k.w - k.sw) * e; k.sh += (k.h - k.sh) * e; const x = ox + k.sx * w, y = oy + k.sy * h, bw = k.sw * w, bh = k.sh * h, c = Math.min(14, bw * .25, bh * .25);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = k.counted ? '#ffc400' : '#ffffffb0'; ctx.beginPath();
+      for (const [a, b, i, j] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) { ctx.moveTo(a + i * c, b); ctx.lineTo(a, b); ctx.lineTo(a, b + j * c); } ctx.stroke();
+      if (!k.counted) continue; const pop = 1 + Math.max(0, 1 - (now - k.born) / 260) * .7, t = String(k.id); ctx.save(); ctx.translate(x + bw / 2, y + 2); ctx.scale(pop, pop); ctx.font = '800 14px Archivo,sans-serif'; const tw = Math.max(22, ctx.measureText(t).width + 10);
+      ctx.fillStyle = '#ffc400'; ctx.beginPath(); ctx.arc(0, -21, 5, Math.PI, 0); ctx.rect(-5, -21, 10, 5); ctx.rect(-tw / 2, -17, tw, 18); ctx.fill(); ctx.fillStyle = '#12150f'; ctx.beginPath(); ctx.arc(0, -20.5, 1.8, 0, 7); ctx.fill(); ctx.textAlign = 'center'; ctx.fillText(t, 0, -3); ctx.restore();
+    }
+    ctx.font = '600 12px Archivo,sans-serif'; ctx.textAlign = 'left'; for (const p of run.people) { ctx.fillStyle = '#000a'; ctx.fillRect(ox + p.x * w, oy + p.y * h - 18, 106, 17); ctx.fillStyle = '#fff'; ctx.fillText('pessoa, não conta', ox + p.x * w + 5, oy + p.y * h - 5); }
   }
 
   /* ---------- relatório ---------- */
-  const fmtDur = ms => { const s = Math.round(ms / 1000), m = Math.floor(s / 60); return m ? `${m}min ${s % 60}s` : `${s}s`; };
-  function openReport() {
-    const s = session;
-    $('r-total').textContent = s.total; $('r-edit').value = s.total; $('r-note').value = '';
-    $('r-date').textContent = new Date(s.date).toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' });
-    $('r-snap').src = s.snap;
-    $('r-dur').textContent = fmtDur(s.durMs); $('r-peak').textContent = s.peak;
-    $('r-conf').textContent = s.conf ? Math.round(s.conf * 100) + '%' : '—';
-    drawChart(s);
-    show('report');
+  let urls = []; const url = b => { const u = URL.createObjectURL(b); urls.push(u); return u; };
+  let brush = null; const CATS = { vaca: 'vaca', touro: 'touro', bezerro: 'bezerro' };
+  function paintBrush() { const s = seg([[null, 'Ver foto'], ['vaca', 'Vaca'], ['touro', 'Touro'], ['bezerro', 'Bezerro']], brush, v => { brush = v; }); s.id = 'r-seg'; $('r-seg').replaceWith(s); }
+  $('r-rest').onclick = () => { for (const a of lot.animals) if (!a.off && a.species === 'bovino' && Report.cat(a) === 'adulto') a.cat = 'vaca'; paintReport(); save(); toast('Resto marcado como vaca'); };
+  let saveT; const save = () => { clearTimeout(saveT); const l = lot; saveT = setTimeout(() => Store.save(l).catch(() => { }), 250); };
+  function openReport(l) {
+    lot = l; urls.forEach(URL.revokeObjectURL); urls = []; $('r-date').textContent = Report.fmtDate(l.date); $('r-dur').textContent = l.durMs ? (l.mode === 'live' ? 'ao vivo, ' : 'vídeo, ') + Report.fmtDur(l.durMs) : ''; $('r-lot').value = l.lot; $('r-note').value = l.note; $('r-expected').value = l.expected ?? '';
+    const A = $('r-album'); A.replaceChildren(); l.animals.forEach(a => { const b = el('button'); if (a.blob) { const i = el('img'); i.src = url(a.blob); i.alt = ''; b.append(i); } b.append(el('em', '', a.n)); b.setAttribute('aria-label', 'Animal ' + a.n); b._a = a; b.onclick = () => { if (!brush) return animalSheet(a); a.species = 'bovino'; a.cat = a.cat === brush ? null : brush; navigator.vibrate?.(10); paintReport(); save(); }; A.append(b); });
+    brush = null; paintBrush(); $('r-brush').hidden = !l.animals.length; quality(l); chart(l); paintReport(); show('report');
   }
-  function drawChart(s) {
-    const svg = $('r-chart'), N = 16, span = Math.max(1, s.durMs), bins = Array(N).fill(0);
-    s.events.forEach(t => { bins[Math.min(N - 1, Math.max(0, Math.floor(t / span * N)))]++; });
-    const mx = Math.max(1, ...bins), w = 320 / N;
-    svg.innerHTML = bins.map((b, i) => {
-      const h = Math.max(2, (b / mx) * 80);
-      return `<rect x="${i * w + 2}" y="${88 - h}" width="${w - 4}" height="${h}" rx="3" fill="${b ? '#f2b134' : '#2b4435'}"/>`;
-    }).join('');
+  function paintReport() {
+    const l = lot, t = Store.total(l), on = l.animals.filter(a => !a.off).length; $('r-total').textContent = t; $('r-total').classList.toggle('n4', t > 999); $('r-adj').textContent = l.extra ? `${on} pela IA, ${l.extra > 0 ? '+' : '−'}${Math.abs(l.extra)} na mão` : 'cabeças';
+    $('r-album-n').textContent = l.animals.length ? `${on} de ${l.animals.length}` : 'sem fotos';
+    for (const b of $('r-album').children) { b.classList.toggle('off', !!b._a.off); b.querySelector('small')?.remove(); const a = b._a, bov = a.species === 'bovino', tag = !bov ? (a.species === 'cao' ? 'cão' : a.species) : a.cat ? CATS[a.cat] : a.size === 'bezerro' ? 'bezerro?' : ''; if (tag) b.append(el('small', bov && !a.cat ? 'ai' : '', tag)); }
+    const o = $('r-diff'), d = t - l.expected; o.className = ''; o.textContent = ''; if (l.expected) { o.className = d ? 'bad' : 'ok'; o.textContent = d < 0 ? `Faltam ${-d}. Confira as fotos e conte de novo se precisar.` : d > 0 ? `Sobram ${d}. Procure animal repetido nas fotos.` : 'Confere com o esperado.'; }
+    const act = l.animals.filter(a => !a.off && a.species === 'bovino'), sug = act.filter(a => !a.cat && a.size === 'bezerro').length, left = act.filter(a => Report.cat(a) === 'adulto').length;
+    $('r-rest').hidden = !left; $('r-rest').textContent = `Marcar o resto como vaca (${left})`;
+    $('r-kinds-note').textContent = sug ? `A IA sugeriu ${sug} ${sug > 1 ? 'bezerros' : 'bezerro'} pelo tamanho. Pode ter mais: confira nas fotos.` : left ? 'A IA não separa vaca de touro. Marque nas fotos abaixo.' : 'Marcado nas fotos.';
+    const K = $('r-kinds'), k = Report.kinds(l), mx = Math.max(1, ...Object.values(k)); K.replaceChildren(); for (const n of Object.keys(Report.NAMES)) if (k[n]) { const r = el('div', 'k'), b = el('div', 'bar'); b.style.width = Math.max(2, k[n] / mx * 100) + '%'; if (n === 'clara') b.style.background = '#a9b19c'; if (n === 'vermelha') b.style.background = '#9a4a22'; r.append(el('span', '', Report.NAMES[n]), b, el('span', 'n', k[n])); K.append(r); }
   }
-  const setTotal = n => { n = Math.max(0, n | 0); session.total = n; $('r-edit').value = n; $('r-total').textContent = n; };
-  $('r-minus').onclick = () => setTotal(session.total - 1);
-  $('r-plus').onclick = () => setTotal(session.total + 1);
-  $('r-edit').oninput = e => setTotal(+e.target.value || 0);
-  $('r-save').onclick = () => {
-    session.note = $('r-note').value.trim();
-    const h = loadHist(); h.unshift(session); saveHist(h); toast('Contagem salva!'); leaveReport();
-  };
-  $('r-share').onclick = async () => {
-    const text = `TucuraScan — ${session.total} cabeças contadas em ${new Date(session.date).toLocaleString('pt-BR')}` + ($('r-note').value ? ` (${$('r-note').value})` : '');
-    try { if (navigator.share) await navigator.share({ title: 'TucuraScan', text }); else { await navigator.clipboard.writeText(text); toast('Resumo copiado'); } } catch { }
-  };
-  function leaveReport() { show('home'); renderHistory(); }
-  $('btn-report-back').onclick = leaveReport;
-  $('r-new').onclick = () => { leaveReport(); };
+  function quality(l) {
+    const q = l.quality, box = $('r-quality'); box.replaceChildren(); box.hidden = !q; if (!q) return; const w = [];
+    if (q.crowd > .45) w.push('Gado amontoado: animal escondido pode faltar ou repetir.'); if (q.move > .025) w.push('Câmera mexeu bastante.'); if (q.lum < 55) w.push('Imagem escura.'); if (q.tiny > .4) w.push('Gado longe da câmera.'); if (l.durMs && q.frames / (l.durMs / 1000) < 3) w.push('O celular não acompanhou a velocidade. Filme e envie o vídeo para uma conta melhor.'); if (l.doubtful) w.push(`${l.doubtful} ${l.doubtful > 1 ? 'aparições duvidosas ficaram' : 'aparição duvidosa ficou'} fora da conta.`);
+    box.append(el('b', '', w.length ? 'Vale conferir as fotos antes de fechar' : 'Filmagem boa para contar')); if (w.length) { const u = el('ul'); w.forEach(x => u.append(el('li', '', x))); box.append(u); }
+  }
+  function chart(l) { const N = 32, b = Array(N).fill(0), d = Math.max(1, l.durMs); (l.events || []).forEach(t => b[Math.min(N - 1, Math.max(0, Math.floor(t / d * N)))]++); const m = Math.max(1, ...b); $('r-chart').innerHTML = b.map((v, i) => `<rect x="${i * 10 + 1}" y="${84 - v / m * 80}" width="8" height="${v / m * 80}" fill="#12150f"/>`).join(''); $('r-end').textContent = Report.fmtDur(l.durMs); }
+  const bump = n => { if (Store.total(lot) + n < 0) return; lot.extra = (lot.extra || 0) + n; paintReport(); save(); };
+  $('r-plus').onclick = () => bump(1); $('r-minus').onclick = () => bump(-1);
+  $('r-expected').oninput = e => { lot.expected = e.target.value === '' ? null : Math.max(0, Math.round(+e.target.value)); paintReport(); save(); };
+  $('r-lot').oninput = e => { lot.lot = e.target.value; save(); }; $('r-note').oninput = e => { lot.note = e.target.value; save(); };
+  const doShare = async () => { const b = await Report.card(lot, S().farm); if (await Report.share(b, 'contagem.png', `${Store.total(lot)} cabeças${lot.lot ? ' - ' + lot.lot : ''}`)) toast('Imagem baixada'); };
+  $('r-share').onclick = $('r-share-top').onclick = doShare; $('r-csv').onclick = () => Report.share(Report.lotCSV(lot), 'lote.csv'); $('r-print').onclick = () => print(); $('btn-csv-all').onclick = async () => Report.share(Report.allCSV(await Store.all()), 'lotes.csv');
+  $('btn-report-back').onclick = () => { clearTimeout(saveT); Store.save(lot).catch(() => { }).then(() => show('home')); };
+  $('r-delete').onclick = () => sheet('Apagar este lote?', b => { b.append(el('p', 'muted', 'O total e as fotos somem deste aparelho. Não dá para desfazer.')); const y = el('button', 'btn primary', 'Apagar lote'); y.style.cssText = 'width:100%;margin-top:18px'; y.onclick = async () => { clearTimeout(saveT); await Store.del(lot.id); closeSheet(); show('home'); }; b.append(y); });
+
+  /* ---------- folhas ---------- */
+  const dlg = $('sheet'); dlg.onclick = e => { if (e.target === dlg) closeSheet(); }; const closeSheet = () => dlg.close();
+  function sheet(title, build) { const b = $('sheet-body'); b.replaceChildren(el('h2', '', title)); build(b); if (!dlg.open) dlg.showModal(); b.scrollTop = 0; }
+  const seg = (opts, val, cb) => { const d = el('div', 'seg'); for (const [v, n] of opts) { const b = el('button', v === val ? 'on' : '', n); b.onclick = () => { [...d.children].forEach(c => c.classList.toggle('on', c === b)); cb(v); }; d.append(b); } return d; };
+  function animalSheet(a) { sheet('Animal ' + a.n, b => { if (a.blob) { const i = el('img', 'big-ph'); i.src = url(a.blob); i.alt = 'Foto do animal ' + a.n; b.append(i); } const ch = f => v => { a[f] = v; paintReport(); save(); }; b.append(el('p', 'muted sm', 'Espécie'), seg([['bovino', 'Bovino'], ['equino', 'Equino'], ['ovino', 'Ovino'], ['cao', 'Cão']], a.species, ch('species')), el('p', 'muted sm', 'Categoria'), seg([['vaca', 'Vaca'], ['touro', 'Touro'], ['bezerro', 'Bezerro']], a.cat, ch('cat')), el('p', 'muted sm', 'Pelagem'), seg([['clara', 'Clara'], ['escura', 'Escura'], ['vermelha', 'Vermelha']], a.coat, ch('coat'))); const x = el('button', 'btn' + (a.off ? '' : ' primary'), a.off ? 'Voltar para a conta' : 'Tirar da conta'); x.style.width = '100%'; x.id = 'a-toggle'; x.onclick = () => { a.off = !a.off; paintReport(); save(); closeSheet(); }; b.append(x); }); }
+  function tips(then) { sheet('Para a conta sair certa', b => { const u = el('ul', 'steps'); for (const [t, d] of [['Filme uma passagem, não um bolo', 'Porteira, corredor ou carreador. Em fila a IA enxerga cada um.'], ['Fique parado e alto', 'Em cima da cerca ou da caminhonete, apontando um pouco para baixo.'], ['De lado e a uns 5 a 15 metros', 'O animal inteiro aparece, do focinho à cauda.'], ['Sol nas suas costas', 'Contra o sol o gado vira sombra e a IA perde animais.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } const g = el('button', 'btn primary', then ? 'Entendi, abrir câmera' : 'Entendi'); g.style.width = '100%'; g.id = 'tips-ok'; g.onclick = () => { Store.set({ seenTips: true }); closeSheet(); then?.(); }; b.append(u, g); }); }
+  $('btn-tips').onclick = () => tips();
+  $('btn-settings').onclick = () => sheet('Ajustes', b => {
+    const s = S(), row = (n, c) => { const r = el('label', 'row', n); r.append(c); b.append(r); }, sw = k => { const i = el('input', 'sw'); i.type = 'checkbox'; i.checked = s[k]; i.onchange = () => Store.set({ [k]: i.checked }); return i; };
+    const f = el('input'); f.type = 'text'; f.value = s.farm; f.maxLength = 40; f.placeholder = 'Aparece no relatório'; f.oninput = () => Store.set({ farm: f.value }); row('Fazenda', f); row('Som a cada animal', sw('sound')); row('Vibrar a cada animal', sw('vibrate'));
+    if (!standalone()) { const i = el('button', 'link', 'Como instalar'); i.onclick = install; row('Instalar no celular', i); }
+    b.append(el('p', 'muted sm', `Gratuito. Vídeos e fotos ficam só neste aparelho.${AI.ok ? ` IA usando ${AI.threads} ${AI.threads > 1 ? 'núcleos' : 'núcleo'}, ${Math.round(AI.ms)} ms por quadro.` : ''} Detector YOLOX (Apache 2.0).`));
+  });
+
+  /* ---------- lotes ---------- */
+  function lotItem(l) { const li = el('li'), b = el('button'), ph = el('span', 'ph'), m = el('span', 'm'), P = l.animals.filter(a => a.blob && !a.off).slice(0, 4), use = P.length >= 4 ? P : P.slice(0, 1); if (use.length === 1) ph.classList.add('one'); use.forEach(a => { const i = el('img'); i.src = url(a.blob); i.alt = ''; ph.append(i); }); m.append(el('b', '', l.lot || 'Lote sem nome')); const d = l.expected ? Store.total(l) - l.expected : 0; m.append(el('span', '', new Date(l.date).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))); if (d) { m.append(document.createElement('br'), el('span', 'miss', d < 0 ? `faltam ${-d}` : `sobram ${d}`)); } b.append(ph, m, el('span', 'n', Store.total(l))); b.onclick = () => openReport(l); li.append(b); return li; }
+  let renderN = 0;
+  async function renderLots() {
+    const n = ++renderN, L = await Store.all(); if (n !== renderN || view === 'report' || view === 'scan') return; urls.forEach(URL.revokeObjectURL); urls = [];
+    const last = L[0]; $('tag-num').textContent = last ? Store.total(last) : '000'; $('tag-num').classList.toggle('n4', !!last && Store.total(last) > 999); $('tag-label').textContent = last ? 'Último lote' : 'Pronto para contar'; $('tag-date').textContent = last ? new Date(last.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }) : ''; $('tag-foot').textContent = last ? (last.lot || 'Lote sem nome') + (last.expected ? `, esperado ${last.expected}` : '') : 'Filme o gado passando. O total aparece aqui.'; $('home-tag').onclick = () => last ? openReport(last) : live();
+    const now = new Date(), T = L.map(Store.total), mon = L.filter(l => { const d = new Date(l.date); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); }); $('strip').hidden = !L.length; $('s-month').textContent = mon.reduce((a, l) => a + Store.total(l), 0); $('s-n').textContent = L.length; $('s-max').textContent = Math.max(0, ...T);
+    $('recent-wrap').hidden = !L.length; const home = view === 'home'; $('recent').replaceChildren(...(home ? L.slice(0, 3).map(lotItem) : [])); $('history').replaceChildren(...(home ? [] : L.map(lotItem))); $('history-empty').hidden = !!L.length; $('btn-csv-all').hidden = !L.length; $('lots-dl').replaceChildren(...[...new Set(L.map(l => l.lot).filter(Boolean))].map(v => { const o = el('option'); o.value = v; return o; }));
+    const R = L.slice(0, 12).reverse(), mx = Math.max(1, ...R.map(Store.total)); $('trend').innerHTML = R.length > 1 ? `<svg viewBox="0 0 ${R.length * 40} 120" preserveAspectRatio="xMinYMax meet" role="img" aria-label="Totais dos últimos lotes">${R.map((l, i) => { const v = Store.total(l), h = v / mx * 92; return `<rect x="${i * 40 + 3}" y="${120 - h}" width="34" height="${h}" rx="3" fill="${i === R.length - 1 ? '#ffc400' : '#12150f'}"/><text x="${i * 40 + 20}" y="${114 - h}" text-anchor="middle" font-size="14" font-weight="700" fill="#12150f">${v}</text>`; }).join('')}</svg>` : '';
+  }
 
   /* ---------- eventos ---------- */
-  $('btn-live').onclick = () => openScan('live');
-  $('btn-upload').onclick = () => $('file-input').click();
-  $('file-input').onchange = async e => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    await openScan('file', f);
-  };
-  $('btn-back').onclick = leaveScan;
-  $('btn-start').onclick = () => { if (!running) startLive(); else finish(); };
-  video.addEventListener('loadedmetadata', () => { fitCanvas(); });
+  const live = () => S().seenTips ? openScan('live') : tips(() => openScan('live'));
+  $('btn-live').onclick = $('nav-go').onclick = live; $('btn-upload').onclick = () => $('file-input').click();
+  $('file-input').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openScan('file', f); };
+  $('btn-back').onclick = leaveScan; $('btn-start').onclick = () => { if (!run) return; run.on ? finish() : run.mode === 'live' && !run.finishing && startLive(); };
+  $('btn-plus').onclick = () => { if (!run) return; run.extra++; setCount(run.count + run.extra); tick(); toast('Somado 1 na mão'); };
+  const paintSound = () => $('snd').setAttribute('href', S().sound ? '#i-sound' : '#i-mute'); $('btn-sound').onclick = () => { Store.set({ sound: !S().sound }); paintSound(); }; paintSound();
+  document.addEventListener('visibilitychange', () => { if (!run?.on) return; if (!document.hidden) { lockScreen(); if (run.mode === 'file' && !run.held && !run.ended && !run.seek) play(); } });
 
-  /* ---------- PWA ---------- */
-  let deferred;
-  addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('btn-install').hidden = false; });
-  $('btn-install').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $('btn-install').hidden = true; };
-  if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { }));
-
-  renderHistory();
-  // baixa a IA em segundo plano assim que o app abre, para o 1º uso ser rápido
-  setTimeout(() => loadModel().catch(() => { }), 1500);
+  /* ---------- instalação ---------- */
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true, ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); let prompt = null;
+  if (ios && !standalone()) $('btn-install').hidden = false;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; $('btn-install').hidden = false; }); addEventListener('appinstalled', () => { $('btn-install').hidden = true; toast('Instalado'); });
+  async function install() { if (prompt) { prompt.prompt(); await prompt.userChoice; prompt = null; return; } sheet('Instalar no celular', b => { const u = el('ul', 'steps'); for (const [t, d] of ios ? [['Toque em Compartilhar', 'O quadrado com a seta para cima, na barra do navegador ou no menu.'], ['Adicionar à Tela de Início', 'Role a lista para achar a opção.'], ['Confirme em Adicionar', 'O brinco amarelo aparece junto dos seus aplicativos.']] : [['Abra o menu do navegador', 'Os três pontos no canto.'], ['Toque em Instalar aplicativo', 'Em alguns aparelhos: Adicionar à tela inicial.']]) { const l = el('li'); l.append(el('b', '', t), el('span', '', d)); u.append(l); } b.append(u); }); }
+  $('btn-install').onclick = install;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  Store.migrate().then(() => { show('home'); if (new URLSearchParams(location.search).get('acao') === 'vivo') live(); }); setTimeout(() => AI.load().catch(() => { }), 600);
 })();
