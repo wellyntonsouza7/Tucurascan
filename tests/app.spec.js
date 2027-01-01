@@ -232,3 +232,12 @@ test('relatório: bicho errado se corrige para o lote todo com um toque', async 
   await page.locator('#r-species button', { hasText: 'Carneiro' }).click(); await expect(page.locator('#r-kinds')).toContainText('Carneiros e ovelhas'); await expect(page.locator('#r-seg')).toContainText('Ovelha');
   await page.waitForTimeout(500); expect(await page.evaluate(async () => (await Store.all())[0].animals.every(a => a.species === 'ovino'))).toBe(true);
 });
+
+test('câmera pede permissão uma vez só: a segunda contagem usa a mesma câmera', async ({ page }, info) => {
+  test.skip(!/Chromium|Pixel/.test(info.project.name), 'câmera simulada só no Chromium');
+  await page.addInitScript(() => { window.asked = 0; const g = async () => { window.asked++; const c = document.createElement('canvas'); c.width = 720; c.height = 1280; const x = c.getContext('2d'); setInterval(() => { x.fillStyle = '#' + (Date.now() % 900 + 100); x.fillRect(0, 0, 720, 1280); }, 60); return window.cam = c.captureStream(15); }; Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: g }, configurable: true }); });
+  await page.goto('/'); await page.evaluate(() => Store.set({ started: true, seenTips: true })); await page.reload();
+  for (let i = 0; i < 2; i++) { await page.click('#nav-go'); await page.click('#btn-live'); await expect(page.locator('#loading')).toBeHidden({ timeout: 30_000 }); expect(await page.evaluate(() => document.querySelector('#video').srcObject?.active)).toBe(true); await page.click('#btn-back'); await page.waitForTimeout(300); }
+  expect(await page.evaluate(() => window.asked)).toBe(1);
+  await page.evaluate(() => window.cam.getTracks().forEach(t => t.stop())); await page.click('#nav-go'); await page.click('#btn-live'); await expect(page.locator('#loading')).toBeHidden(); expect(await page.evaluate(() => window.asked)).toBe(2);   // câmera caiu: pede de novo em vez de tela preta
+});

@@ -5,11 +5,11 @@
   const rng = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
   function replay(Counter, log, seed, makeOpts) {
     const r = rng(seed * 7919 + 13), drop = seed ? [0, .04, .08, .12][seed % 4] : 0, noise = seed ? .025 : 0, high = seed ? .36 + r() * .08 : .4;
-    const c = new Counter({ ...makeOpts(), high, keep: true }); let dx = 0, dy = 0;
+    const c = new Counter({ ...makeOpts(), high, keep: true }); let dx = 0, dy = 0, fix = null;
     log.forEach((f, i) => {
-      dx += f.shift.dx; dy += f.shift.dy; if (i && r() < drop) return;     // quadro pulado: o movimento da câmera acumula
+      dx += f.shift.dx; dy += f.shift.dy; if (f.shift.fix) fix = { dx: (fix?.dx || 0) + f.shift.fix.dx, dy: (fix?.dy || 0) + f.shift.fix.dy }; if (i && r() < drop) return;     // quadro pulado: o movimento da câmera acumula
       const j = () => 1 + (r() - .5) * 2 * noise, dets = noise ? f.dets.map(d => ({ ...d, x: d.x + (j() - 1) * d.w, y: d.y + (j() - 1) * d.h, w: d.w * j(), h: d.h * j(), o: d })) : f.dets;
-      c.update(dets, f.t, { dx, dy }, f.aspect, f.people); dx = dy = 0;
+      c.update(dets, f.t, fix ? { dx, dy, fix } : { dx, dy }, f.aspect, f.people); dx = dy = 0; fix = null;
     });
     return c;
   }

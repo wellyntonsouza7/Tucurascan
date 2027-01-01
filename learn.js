@@ -13,7 +13,7 @@
       (entre duas aparições próximas), já na posição da tela daquele quadro. */
   function whereabouts(tracks, log) {
     const at = new Map(), cam = new Map(); let cx = 0, cy = 0;
-    for (const f of log) { cx -= f.shift.dx; cy -= f.shift.dy / f.aspect; cam.set(f, [cx, cy]); for (const d of f.dets) at.set(d, f); }
+    for (const f of log) { cx -= f.shift.dx + (f.shift.fix?.dx || 0); cy -= (f.shift.dy + (f.shift.fix?.dy || 0)) / f.aspect; cam.set(f, [cx, cy]); for (const d of f.dets) at.set(d, f); }
     const path = new Map(tracks.map(t => [t, (t.dets || []).filter(d => at.has(d)).map(d => { const f = at.get(d), c = cam.get(f); return { t: f.t, x: d.x + c[0], y: d.y + c[1], w: d.w, h: d.h }; })]));
     const pos = (t, f) => {
       const P = path.get(t), c = cam.get(f); let a = null, b = null; for (const p of P) { if (p.t <= f.t) a = p; else { b = p; break; } }
@@ -62,7 +62,7 @@
   function teach(mem, { id, mode, want, counts, samples }) {
     return { lots: [...mem.lots.filter(l => l.id !== id), ...(counts ? [{ id, mode, want, counts }] : [])].slice(-MAX_LOTS), samples: [...mem.samples.filter(s => s.id !== id), ...samples.map(s => ({ id, f: s.f, a: s.a }))].slice(-MAX_SAMPLES) };
   }
-  const unpack = frames => frames.map(f => ({ t: f.t, shift: { dx: f.s[0], dy: f.s[1] }, aspect: f.a, people: f.p.map(([x, y, w, h, score]) => ({ x, y, w, h, score })), dets: f.d.map(([x, y, w, h, score, rgb, cls]) => ({ x, y, w, h, score, rgb: rgb.length ? rgb : null, cls })) }));
+  const unpack = frames => frames.map(f => ({ t: f.t, shift: { dx: f.s[0], dy: f.s[1], ...(f.s.length > 2 && { fix: { dx: f.s[2], dy: f.s[3] } }) }, aspect: f.a, people: f.p.map(([x, y, w, h, score]) => ({ x, y, w, h, score })), dets: f.d.map(([x, y, w, h, score, rgb, cls]) => ({ x, y, w, h, score, rgb: rgb.length ? rgb : null, cls })) }));
   const api = { LEVELS, KEYS, features, fit, model, suspect, level, teach, whereabouts, marks, empty, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Learn = api;
 })(typeof self !== 'undefined' ? self : globalThis);

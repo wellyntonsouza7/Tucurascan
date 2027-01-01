@@ -118,3 +118,14 @@ test('filhote: foto e tamanho juntos; vaca pequena no bolo não vira bezerro', (
   assert.strictEqual(Bicho.young({ ...k, ratio: .81 }, .52), 'bezerro'); assert.strictEqual(Bicho.young({ ...k, ratio: .75 }, .27), 'adulto'); assert.strictEqual(Bicho.young({ ...k, ratio: 1 }, .6), 'adulto');
   assert.strictEqual(Bicho.young({ ...k, species: 'ovino', ratio: 1, known: false }, .95), 'filhote'); assert.strictEqual(Bicho.young({ ...k, ratio: .5 }, null), 'bezerro');
 });
+
+const { Camera } = require('../camera.js');
+test('câmera: giro rápido e volta terminam no mesmo lugar; animais não são contados de novo', () => {
+  const W = 72, H = 128, PW = 300, wall = new Float32Array(PW * H); let s = 9; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+  for (let k = 0; k < 260; k++) { const x = rnd() * PW | 0, y = rnd() * H | 0, w = 4 + rnd() * 22 | 0, h = 4 + rnd() * 22 | 0, v = rnd() * 200; for (let j = y; j < Math.min(H, y + h); j++) for (let i = x; i < Math.min(PW, x + w); i++) wall[j * PW + i] = v; }
+  const shot = x0 => { const g = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) g[y * W + x] = wall[y * PW + x + x0]; return g; };
+  const herd = [[20, 60], [45, 70], [150, 62]], path = [...Array(12).fill(0), 25, 60, 100, ...Array(12).fill(120), 90, 50, 20, ...Array(15).fill(0), 30, 70, 110, ...Array(10).fill(120), 80, 40, ...Array(15).fill(0)];
+  const cam = new Camera(), hc = new HerdCounter();
+  path.forEach((x0, i) => { const dets = herd.map(([x, y]) => ({ x: (x - x0) / W, y: y / H, w: 16 / W, h: 12 / H, score: .9, rgb: [200, 200, 200], cls: [0, 0, 0, 0, .9, 0, 0, 0, 0, 0] })).filter(d => d.x > 0 && d.x + d.w < 1); hc.update(dets, i * 200, cam.step(shot(x0), W, H, i * 200), H / W, []); });
+  assert.ok(Math.abs(cam.x) < .05, 'posição ' + cam.x); assert.strictEqual(hc.count, 3);
+});

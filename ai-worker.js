@@ -1,9 +1,9 @@
 /* IA em segundo plano: detecta, rastreia, conta e fotografa cada animal, sem travar a tela.
    Modelo: YOLOX-tiny (Apache-2.0), no próprio aparelho. Nada é enviado para fora. */
-importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'classify.js', 'decode.js', 'consensus.js', 'learn.js', 'species.js');
+importScripts('vendor/ort/ort.wasm.min.js', 'tracker.js', 'camera.js', 'classify.js', 'decode.js', 'consensus.js', 'learn.js', 'species.js');
 
 const S = 416, STEP_FULL = 25;
-let session, input, counter, prevGray, band, sinceSeen, frames, msAvg = 0, chain = Promise.resolve();
+let session, input, counter, eye, band, sinceSeen, frames, msAvg = 0, chain = Promise.resolve();
 const net = new OffscreenCanvas(S, S), nx = net.getContext('2d', { willReadFrequently: true });
 const small = new OffscreenCanvas(8, 8), sx = small.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * S * S);
@@ -15,7 +15,7 @@ const makeOpts = () => { let big = false; return { ...tuned, accept: t => { cons
 let log = [];
 
 function reset() {
-  views = new Map(); counter = new HerdCounter({ ...makeOpts(), keep: true }); sawBig = false; log = []; prevGray = null; band = null; sinceSeen = 0; frames = 0; 
+  views = new Map(); counter = new HerdCounter({ ...makeOpts(), keep: true }); sawBig = false; log = []; eye = new Camera(); band = null; sinceSeen = 0; frames = 0; 
   stats = { n: 0, lum: 0, move: 0, crowd: 0, tiny: 0, withAnimals: 0 };
 }
 
@@ -110,7 +110,7 @@ async function snap(bmp, t, now) {
 }
 /** Só números (posição, cor média e nota de cada detecção), para descobrir por que uma conta saiu errada. */
 const r4 = v => Math.round(v * 1e4) / 1e4;
-const diag = live => ({ live, ms: Math.round(msAvg), threads: ort.env.wasm.numThreads, frames: log.map(f => ({ t: Math.round(f.t), a: r4(f.aspect), s: [r4(f.shift.dx), r4(f.shift.dy)], lum: Math.round(f.lum), wh: f.wh,
+const diag = live => ({ live, ms: Math.round(msAvg), threads: ort.env.wasm.numThreads, frames: log.map(f => ({ t: Math.round(f.t), a: r4(f.aspect), s: [f.shift.dx, f.shift.dy, ...(f.shift.fix ? [f.shift.fix.dx, f.shift.fix.dy] : [])].map(r4), lum: Math.round(f.lum), wh: f.wh,
   p: f.people.map(d => [d.x, d.y, d.w, d.h, d.score].map(r4)), d: f.dets.map(d => [...[d.x, d.y, d.w, d.h, d.score].map(r4), (d.rgb || []).map(Math.round), d.cls.map(v => Math.round(v * 100) / 100)]) })) });
 /** Melhor foto; se há suspeita de dois animais juntos, a melhor entre os instantes da suspeita. */
 const bestPic = t => { let b = null; const P = (t.pairs || []).filter(d => d.pic); for (const d of P.length && t.pairs.length > 2 ? P : t.dets || []) if (d.pic && (!b || d.pic.q > b.pic.q)) b = d; return b; };
@@ -125,7 +125,7 @@ async function frame({ bmp: photo, t }) {
   const gw = 72, gh = Math.max(24, Math.round(72 * aspect)); small.width = gw; small.height = gh; sx.drawImage(bmp, 0, 0, gw, gh);
   const gd = sx.getImageData(0, 0, gw, gh).data, gray = new Uint8Array(gw * gh); let lum = 0;
   for (let i = 0; i < gray.length; i++) { gray[i] = gd[i * 4] * .3 + gd[i * 4 + 1] * .59 + gd[i * 4 + 2] * .11; lum += gray[i]; }
-  const shift = prevGray && prevGray.length === gray.length ? estimateShift(prevGray, gray, gw, gh) : { dx: 0, dy: 0 }; prevGray = gray;
+  const shift = eye.step(gray, gw, gh, t);
   const { animals, people } = await detect(bmp);
   const norm = a => ({ x: a.box[0] / W, y: a.box[1] / H, w: (a.box[2] - a.box[0]) / W, h: (a.box[3] - a.box[1]) / H, score: a.score, cls: a.cls });
   const dets = animals.map(norm).filter(d => target === 'ave' ? kind(d) === 'ave' : target === 'auto' ? !(sawBig && kind(d) === 'ave') : kind(d) !== 'ave'), ppl = people.map(norm);

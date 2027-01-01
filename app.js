@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d'), grab = document.createElement('canvas'), gx = grab.getContext('2d');
-  const VERSION = '19';
+  const VERSION = '20';
   const STEP = 0.2;                      // analisa 5 quadros por segundo (calibrado com gado em movimento)
   let picking = null, shown = [], lot = null, view = 'home', backTo = 'home', gid = null, filter = null;   // gid = lote aberto
   const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2800); };
@@ -41,6 +41,7 @@
   function showError(msg) { stopMedia(); const l = $('loading'); l.replaceChildren(el('p', 'err-title', 'Não deu para continuar')); const p = el('p', 'err-msg', msg), b = el('button', 'btn', 'Voltar'); b.id = 'err-back'; b.onclick = leaveScan; l.append(p, b); l.hidden = false; }
 
   /* ---------- sessão ---------- */
+  const CAM_REST = 10 * 60e3;
   let sid = 0, run = null, stream = null, fileUrl = null, wake = null, audio = null;
   const S = () => Store.settings();
   function tick() { const s = S(); if (s.vibrate) navigator.vibrate?.(25); if (!s.sound || !audio) return; const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = 1150; o.type = 'triangle'; g.gain.setValueAtTime(.16, t); g.gain.exponentialRampToValueAtTime(.001, t + .09); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .1); }
@@ -79,12 +80,18 @@
   }
   async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('A câmera só funciona em endereço seguro (https).');
-    const me = run, s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-    if (run !== me) { s.getTracks().forEach(t => t.stop()); return; }
+    clearTimeout(camOff); const me = run, old = cam?.getVideoTracks()[0], ok = old && old.readyState === 'live' && !old.muted; if (!ok) freeCamera();
+    const s = ok ? cam : await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    cam = s; if (run !== me) { restCamera(); return; }
     stream = s; video.srcObject = s; await video.play(); const tr = s.getVideoTracks()[0]; if (tr.getCapabilities?.().torch) { $('btn-torch').hidden = false; let on = false; $('btn-torch').onclick = () => tr.applyConstraints({ advanced: [{ torch: on = !on }] }).catch(() => { }); }
   }
   async function lockScreen() { try { wake = await navigator.wakeLock?.request('screen'); } catch { } }
-  function stopMedia() { run = null; video.pause(); video.onended = null; stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.removeAttribute('src'); video.load(); if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = null; wake?.release?.().catch(() => { }); wake = null; }
+  /* O iPhone pede permissão a cada vez que a câmera é ligada. Por isso ela fica pronta por alguns minutos entre uma contagem e outra. */
+  let cam = null, camOff = 0;
+  function freeCamera() { clearTimeout(camOff); cam?.getTracks().forEach(t => t.stop()); cam = null; }
+  function restCamera() { clearTimeout(camOff); if (cam) camOff = setTimeout(freeCamera, CAM_REST); }
+  addEventListener('pagehide', e => { if (!e.persisted) freeCamera(); });
+  function stopMedia() { run = null; video.pause(); video.onended = null; if (stream) { const t = stream.getVideoTracks()[0]; if (t?.getCapabilities?.().torch) t.applyConstraints({ advanced: [{ torch: false }] }).catch(() => { }); restCamera(); } stream = null; video.srcObject = null; video.removeAttribute('src'); video.load(); if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = null; wake?.release?.().catch(() => { }); wake = null; }
   function leaveScan() { stopMedia(); $('loading').hidden = true; show('new'); }
 
   /* envia o quadro atual para a IA (reduzido: lado menor até 720) */
@@ -300,6 +307,7 @@
     const s = S(), row = (n, c) => { const r = el('label', 'row', n); r.append(c); b.append(r); }, sw = k => { const i = el('input', 'sw'); i.type = 'checkbox'; i.checked = s[k]; i.onchange = () => Store.set({ [k]: i.checked }); return i; };
     const f = el('input'); f.type = 'text'; f.value = s.farm; f.maxLength = 40; f.placeholder = 'Aparece no relatório'; f.oninput = () => Store.set({ farm: f.value }); row('Fazenda', f); row('Som a cada animal', sw('sound')); row('Vibrar a cada animal', sw('vibrate')); row('Gravar vídeo ao contar ao vivo', sw('record'));
     if (!standalone()) { const i = el('button', 'link', 'Como instalar'); i.onclick = install; row('Instalar no celular', i); }
+    if (ios) b.append(el('p', 'muted sm', standalone() ? 'Câmera: o iPhone pede permissão uma vez a cada vez que o app é aberto. Depois ela fica pronta por 10 minutos entre uma contagem e outra.' : 'Câmera: para o Safari não perguntar mais, toque no ícone ao lado do endereço, depois em Ajustes do Site, Câmera e Permitir.'));
     const M = Store.memory(); if (M.lots.length || M.samples.length) { const lv = ['mais rígida', 'pouco mais rígida', 'padrão', 'pouco mais solta', 'mais solta'], x = el('button', 'link', 'Esquecer'); x.id = 'ai-forget'; x.onclick = () => { if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Apagar mesmo?'; return; } Store.setMemory(null); closeSheet(); toast('A IA voltou ao padrão'); }; row(`A IA aprendeu com ${M.lots.length} ${M.lots.length === 1 ? 'contagem' : 'contagens'} e ${M.samples.length} ${M.samples.length === 1 ? 'foto' : 'fotos'}`, x); b.append(el('p', 'muted sm', `Conta por vídeo: ${lv[Learn.level(M.lots, 'file') + 2]}. Ao vivo: ${lv[Learn.level(M.lots, 'live') + 2]}.`)); }
     b.append(el('p', 'muted sm', `Gratuito. Vídeos e fotos ficam só neste aparelho.${AI.ok ? ` IA usando ${AI.threads} ${AI.threads > 1 ? 'núcleos' : 'núcleo'}, ${Math.round(AI.ms)} ms por quadro.` : ''} Detector YOLOX e classificador TinyViT (Apache 2.0). Versão ${VERSION}.`));
   });
